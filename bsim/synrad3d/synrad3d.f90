@@ -39,6 +39,7 @@ real(rp) e_init_filter_min, e_init_filter_max, timer_time, old_time
 real(rp) surface_roughness_rms, roughness_correlation_len, rms_set, correlation_set
 real(rp) vert_angle_init_filter_min, vert_angle_init_filter_max
 real(rp), allocatable :: i0_eff(:)
+real(rp) s_fr_ent, s_fr_ext, f1_fr_ent, f1_fr_ext, g_dip(2), s_abs
 
 integer i, n, iu, iu2, ix, random_seed, iu_start, j_photon, ix_ele, status, ix_branch
 integer n_photon_generated, n_photon_array, i0_ele, n_photon_ele, n_photon_here
@@ -57,6 +58,7 @@ character(16) :: r_name = 'synrad3d'
 
 logical ok, s_wrap_on, err, filter_phantom_photons, vert_angle_symmetric_init_filter
 logical is_inside, turn_off_kickers_in_lattice, finished, bad_stat_warning_given
+logical fr_first, fr_last
 
 namelist / synrad3d_parameters / ix_ele_track_start, ix_ele_track_end, chamber_end_geometry, &
             photon_direction, num_photons, lattice_file, ds_step_min, num_photons_per_pass, &
@@ -577,6 +579,16 @@ else
               key_name(ele%key), ele%s, ele%value(l$), rad_int_branch%ele(ix_ele)%i0, n_phot, ds
     endif
 
+    ! Bend fringe field radiation: emit from the field ramp around the upstream edge.
+    ! The main loop below then skips the inner halves of the ramps.
+
+    f1_fr_ent = 0;  f1_fr_ext = 0;  fr_first = .false.;  fr_last = .false.
+    if (sr3d_params%bend_fringe_radiation) then
+      call sr3d_bend_fringe_info (branch, ix_ele, s_fr_ent, s_fr_ext, f1_fr_ent, f1_fr_ext, fr_first, fr_last, g_dip)
+      call convert_total_energy_to (ele%value(e_tot$),  branch%param%particle, gamma)
+      if (fr_first .and. f1_fr_ent > 0) call emit_fringe_photons (s_fr_ent, f1_fr_ent, .true.)
+    endif
+
     ! Loop over all photon generating points.
     ! First point is random in the range [0, ds] to avoid correlations between passes when
     ! there are multiple passes.
@@ -596,6 +608,13 @@ else
         old_time = timer_time
       endif
 
+      s_abs = ele%s_start + s_offset
+      if ((f1_fr_ent > 0 .and. s_abs < s_fr_ent + f1_fr_ent/2) .or. (f1_fr_ext > 0 .and. s_abs > s_fr_ext - f1_fr_ext/2)) then
+        s_offset = s_offset + ds
+        if (s_offset > ele%value(l$)) exit
+        cycle
+      endif
+
       call sr3d_get_emission_pt_params (branch, orb, ix_ele, s_offset, ele_here, orbit_here, gx, gy)
       g = sqrt(gx**2 + gy**2) 
 
@@ -604,91 +623,14 @@ else
 
       n_photon_here = nint(g * gamma * ds * init_photon_integ_prob(gamma, g, E_filter_min, E_filter_max, &
                       vert_angle_init_filter_min, vert_angle_init_filter_max, vert_angle_symmetric_init_filter) / d_i0)
-      do j_photon = 1, n_photon_here
-        n_photon_generated = n_photon_generated + 1
-        n_photon_array = n_photon_array + 1
-        if (n_photon_array > size(photons)) then
-          n = size(photons)
-          call move_alloc(photons, temp_photons)
-          allocate (photons(2*n))
-          photons(1:n) = temp_photons
-          deallocate (temp_photons)
-        endif
-        photon => photons(n_photon_array)
-        photon%ix_photon = n_photon_array
-        photon%ix_photon_generated = n_photon_generated
-
-        if (n_photon_generated == sr3d_params%ix_generated_warn) then
-          print *, 'Note: At sr3d_params%ix_generated_warn:', n_photon_generated ! For debug purposes.
-        endif
-
-        photon%n_wall_hit = 0
-
-        do
-          call sr3d_emit_photon (ele_here, orbit_here, gx, gy, emit_a, emit_b, sig_pz, photon_direction, &
-                           e_init_filter_min, e_init_filter_max, &
-                           vert_angle_init_filter_min, vert_angle_init_filter_max, vert_angle_symmetric_init_filter, &
-                           photon%start, n_photon_eff = n_photon_eff)
-          call sr3d_check_if_photon_init_coords_outside_wall (photon%start, lat, is_inside, num_ignore_generated_outside_wall)
-          if (is_inside) exit
-        enddo
-
-        n_photon_generated_eff = n_photon_generated_eff + n_photon_eff
-
-        if (photon_start_output_file /= '') then
-          call ran_default_state (get_state = ran_state)
-          write (iu_start, '(a)')           '&start'
-          write (iu_start, '(a, 6es20.12)') '  p%vec     =', photon%start%orb%vec
-          write (iu_start, '(a, es20.12)')  '  p%s       =', photon%start%orb%s
-          write (iu_start, '(a, es20.12)')  '  p%p0c     =', photon%start%orb%p0c
-          write (iu_start, '(a, i4)')       '  ix_branch =', ix_branch
-          write (iu_start, *)               '  ran_state = ', ran_state
-          write (iu_start, '(a)')           '/'
-        endif
-
-        call check_filter_restrictions(ok, .true.)
-        if (.not. ok) cycle
-
-        ! ix_photon_out is used for generating a file of the photon starting position.
-        ! This is used for diagnostic purposes.
-
-        ! Track photon.
-
-        if (sr3d_params%iu_photon_track > 0) call sr3d_record_photon_position('START_RECORDING')
-        call sr3d_track_photon (photon, lat, wall_hit, err)
-
-        !
-
-        if (err) then
-          n_photon_array = n_photon_array - 1  ! Delete photon from the array.
-          cycle
-        endif
-
-        call check_filter_restrictions (ok, .false.)
-        if (ok) then
-          if (sr3d_params%iu_photon_track > 0) call sr3d_record_photon_position('MOVE_TRACK_TO_FILE')
-        else
-          if (sr3d_params%iu_photon_track > 0) call sr3d_record_photon_position('ERASE_RECORDING')
-          cycle
-        endif
-
-        if (photon%ix_photon == ix_photon_out) then
-          print *, 'Recording starting position.'
-          write (who, '(a, i0)') 'photon_', ix_photon_out
-          call sr3d_write_hit_points (trim(who) // '.hit_points', photon, wall_hit, lat)
-          call sr3d_write_photon_start_file (trim(who) // '.start', photon)
-          stop
-        endif
-
-        call sr3d_write_hit_points (sr3d_params%wall_hit_file, photon, wall_hit, lat, iunit = sr3d_params%iu_wall_hit)
-        call write_photon_data (n_photon_array, photon)
-
-      enddo
+      call generate_photons (n_photon_here, [0.0_rp, 0.0_rp])
 
       s_offset = s_offset + ds
       if (s_offset > ele%value(l$)) exit
 
     enddo
+
+    if (fr_last .and. f1_fr_ext > 0) call emit_fringe_photons (s_fr_ext, f1_fr_ext, .false.)
 
   enddo
 
@@ -732,6 +674,166 @@ close (iu2)
 
 !--------------------------------------------------------------------------------------------
 contains
+
+!-------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------
+! Generate and track n_photon_here photons from the emission point ele_here, orbit_here, gx, gy.
+! dv(2) is added to the photon (x', y') direction.
+
+subroutine generate_photons (n_photon_here, dv)
+
+integer n_photon_here
+real(rp) dv(2)
+
+!
+
+  do j_photon = 1, n_photon_here
+    n_photon_generated = n_photon_generated + 1
+    n_photon_array = n_photon_array + 1
+    if (n_photon_array > size(photons)) then
+      n = size(photons)
+      call move_alloc(photons, temp_photons)
+      allocate (photons(2*n))
+      photons(1:n) = temp_photons
+      deallocate (temp_photons)
+    endif
+    photon => photons(n_photon_array)
+    photon%ix_photon = n_photon_array
+    photon%ix_photon_generated = n_photon_generated
+
+    if (n_photon_generated == sr3d_params%ix_generated_warn) then
+      print *, 'Note: At sr3d_params%ix_generated_warn:', n_photon_generated ! For debug purposes.
+    endif
+
+    photon%n_wall_hit = 0
+
+    do
+      call sr3d_emit_photon (ele_here, orbit_here, gx, gy, emit_a, emit_b, sig_pz, photon_direction, &
+                       e_init_filter_min, e_init_filter_max, &
+                       vert_angle_init_filter_min, vert_angle_init_filter_max, vert_angle_symmetric_init_filter, &
+                       photon%start, n_photon_eff = n_photon_eff)
+      ! Angle change from a bend fringe field ramp (zero otherwise).
+      photon%start%orb%vec(2) = photon%start%orb%vec(2) + dv(1)
+      photon%start%orb%vec(4) = photon%start%orb%vec(4) + dv(2)
+      call sr3d_check_if_photon_init_coords_outside_wall (photon%start, lat, is_inside, num_ignore_generated_outside_wall)
+      if (is_inside) exit
+    enddo
+
+    n_photon_generated_eff = n_photon_generated_eff + n_photon_eff
+
+    if (photon_start_output_file /= '') then
+      call ran_default_state (get_state = ran_state)
+      write (iu_start, '(a)')           '&start'
+      write (iu_start, '(a, 6es20.12)') '  p%vec     =', photon%start%orb%vec
+      write (iu_start, '(a, es20.12)')  '  p%s       =', photon%start%orb%s
+      write (iu_start, '(a, es20.12)')  '  p%p0c     =', photon%start%orb%p0c
+      write (iu_start, '(a, i4)')       '  ix_branch =', ix_branch
+      write (iu_start, *)               '  ran_state = ', ran_state
+      write (iu_start, '(a)')           '/'
+    endif
+
+    call check_filter_restrictions(ok, .true.)
+    if (.not. ok) cycle
+
+    ! ix_photon_out is used for generating a file of the photon starting position.
+    ! This is used for diagnostic purposes.
+
+    ! Track photon.
+
+    if (sr3d_params%iu_photon_track > 0) call sr3d_record_photon_position('START_RECORDING')
+    call sr3d_track_photon (photon, lat, wall_hit, err)
+
+    !
+
+    if (err) then
+      n_photon_array = n_photon_array - 1  ! Delete photon from the array.
+      cycle
+    endif
+
+    call check_filter_restrictions (ok, .false.)
+    if (ok) then
+      if (sr3d_params%iu_photon_track > 0) call sr3d_record_photon_position('MOVE_TRACK_TO_FILE')
+    else
+      if (sr3d_params%iu_photon_track > 0) call sr3d_record_photon_position('ERASE_RECORDING')
+      cycle
+    endif
+
+    if (photon%ix_photon == ix_photon_out) then
+      print *, 'Recording starting position.'
+      write (who, '(a, i0)') 'photon_', ix_photon_out
+      call sr3d_write_hit_points (trim(who) // '.hit_points', photon, wall_hit, lat)
+      call sr3d_write_photon_start_file (trim(who) // '.start', photon)
+      stop
+    endif
+
+    call sr3d_write_hit_points (sr3d_params%wall_hit_file, photon, wall_hit, lat, iunit = sr3d_params%iu_wall_hit)
+    call write_photon_data (n_photon_array, photon)
+
+  enddo
+
+end subroutine generate_photons
+
+!-------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------
+! Emit photons from the field ramp of length f1 centered on the bend edge at s_edge
+!   (sr3d_params%bend_fringe_radiation = True).
+! entrance = True: upstream edge (field rises with s). False: downstream edge.
+! The ramp is sampled with steps of ds_f and stochastic rounding of the photon number per step
+!   so that the expected number of photons follows the ramp.
+! Inside the bend the dipole part of the local g is scaled by the ramp. Outside the bend only the
+!   ramp field of the bend is used (the field of the element there radiates in its own loop).
+! The photon direction is corrected for the difference in the bend angle accumulated between
+!   the ramp and the hard-edge (tracked) orbit. The position difference (~ g*f1^2/48) is ignored.
+
+subroutine emit_fringe_photons (s_edge, f1, entrance)
+
+real(rp) s_edge, f1, ds_f, u, s_abs, s_loc, rr, d_ang, x, rn, dv(2)
+integer ix, n_here
+logical entrance, in_bend
+
+!
+
+ds_f = min(ds, f1 / 20)
+call ran_uniform (rn)
+u = rn * ds_f
+
+do while (u < f1)
+  s_abs = s_edge - f1 / 2 + u
+  if (entrance) then
+    rr = u / f1
+    d_ang = u**2 / (2 * f1) - max(0.0_rp, u - f1/2)
+  else
+    rr = 1 - u / f1
+    d_ang = u - u**2 / (2 * f1) - min(u, f1/2)
+  endif
+  u = u + ds_f
+
+  if (s_abs < branch%ele(0)%s .or. s_abs > branch%ele(branch%n_ele_track)%s) cycle
+  ix = element_at_s(branch, s_abs, .true.)
+  ix = max(1, min(ix, branch%n_ele_track))
+  s_loc = s_abs - branch%ele(ix-1)%s
+  in_bend = (s_abs > s_fr_ent .and. s_abs < s_fr_ext)
+
+  call sr3d_get_emission_pt_params (branch, orb, ix, s_loc, ele_here, orbit_here, gx, gy)
+  if (in_bend) then
+    gx = gx - (1 - rr) * g_dip(1)
+    gy = gy - (1 - rr) * g_dip(2)
+  else
+    gx = rr * g_dip(1)
+    gy = rr * g_dip(2)
+  endif
+  dv = -d_ang * g_dip
+
+  g = sqrt(gx**2 + gy**2)
+  x = g * gamma * ds_f * init_photon_integ_prob(gamma, g, E_filter_min, E_filter_max, &
+            vert_angle_init_filter_min, vert_angle_init_filter_max, vert_angle_symmetric_init_filter) / d_i0
+  call ran_uniform (rn)
+  n_here = int(x + rn)
+  if (n_here > 0) call generate_photons (n_here, dv)
+enddo
+
+end subroutine emit_fringe_photons
+
 
 subroutine write_photon_data (n_photon, photon)
 

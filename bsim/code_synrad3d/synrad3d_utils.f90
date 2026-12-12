@@ -91,6 +91,147 @@ end subroutine sr3d_get_emission_pt_params
 !-------------------------------------------------------------------------
 !-------------------------------------------------------------------------
 !+
+! Subroutine sr3d_bend_fringe_info (branch, ix_ele, s_ent, s_ext, f1_ent, f1_ext, first_slice, last_slice, g_dip)
+!
+! Routine to get what is needed to emit photons from the fringe fields at the ends of a bend
+! (used when sr3d_params%bend_fringe_radiation is True).
+!
+! The bend field is modeled, for radiation only, as a linear ramp of length F1 centered on each edge:
+! zero at F1/2 outside the edge and full at F1/2 inside. This is the model SAD uses (F1 parameter).
+! F1 is taken from the Bmad fringe integral: F1 = 12 * fint * hgap (a linear ramp of length F1 has
+! fint * hgap = F1 / 12). The tracking itself is not changed.
+!
+! No ramp is applied at an edge where:
+!   - fint * hgap = 0, the bend has zero field, fringe_type = none, or fringe_at excludes that edge.
+!   - The nearest element with non-zero length on the other side of the edge is also a bend.
+!     The two fields are then taken as continuous (as SAD does).
+!
+! Input:
+!   branch      -- branch_struct: Lattice branch.
+!   ix_ele      -- integer: Index of the tracking element. May be a super_slave of a bend.
+!
+! Output:
+!   s_ent, s_ext  -- real(rp): s-positions of the upstream and downstream edges of the bend (lord).
+!   f1_ent        -- real(rp): Ramp length at the upstream edge. Zero if no ramp. 
+!   f1_ext        -- real(rp): Ramp length at the downstream edge. Zero if no ramp.
+!   first_slice   -- logical: True if branch%ele(ix_ele) contains the upstream edge.
+!   last_slice    -- logical: True if branch%ele(ix_ele) contains the downstream edge.
+!   g_dip(2)      -- real(rp): (gx, gy) of the dipole field of the bend in the laboratory frame.
+!-
+
+subroutine sr3d_bend_fringe_info (branch, ix_ele, s_ent, s_ext, f1_ent, f1_ext, first_slice, last_slice, g_dip)
+
+implicit none
+
+type (branch_struct), target :: branch
+type (ele_struct), pointer :: ele, lord, slave
+
+real(rp) s_ent, s_ext, f1_ent, f1_ext, g_dip(2), g_mag, tilt
+integer ix_ele, ix_first, ix_last, i, fa
+logical first_slice, last_slice, ent_on, ext_on
+
+!
+
+f1_ent = 0;  f1_ext = 0
+first_slice = .false.;  last_slice = .false.
+g_dip = 0
+s_ent = 0;  s_ext = 0
+
+ele => branch%ele(ix_ele)
+if (ele%key /= sbend$ .and. ele%key /= rbend$) return
+
+lord => ele
+ix_first = ix_ele
+ix_last = ix_ele
+
+if (ele%slave_status == super_slave$) then
+  nullify(lord)
+  do i = 1, ele%n_lord
+    lord => pointer_to_lord(ele, i)
+    if (lord%key == sbend$ .or. lord%key == rbend$) exit
+    nullify(lord)
+  enddo
+  if (.not. associated(lord)) return
+  slave => pointer_to_slave(lord, 1)
+  ix_first = slave%ix_ele
+  slave => pointer_to_slave(lord, lord%n_slave)
+  ix_last = slave%ix_ele
+endif
+
+first_slice = (ix_ele == ix_first)
+last_slice  = (ix_ele == ix_last)
+s_ent = lord%s_start
+s_ext = lord%s
+
+g_mag = lord%value(g$) + lord%value(dg$)
+if (g_mag == 0 .or. lord%value(l$) <= 0) return
+if (nint(lord%value(fringe_type$)) == none$) return
+
+tilt = lord%value(ref_tilt_tot$)
+g_dip = g_mag * [cos(tilt), sin(tilt)]
+
+! Upstream/downstream edges are the entrance/exit ends unless the element is reversed.
+
+fa = nint(lord%value(fringe_at$))
+if (lord%orientation == 1) then
+  ent_on = (fa == entrance_end$ .or. fa == both_ends$)
+  ext_on = (fa == exit_end$ .or. fa == both_ends$)
+  f1_ent = 12 * abs(lord%value(fint$) * lord%value(hgap$))
+  f1_ext = 12 * abs(lord%value(fintx$) * lord%value(hgapx$))
+else
+  ent_on = (fa == exit_end$ .or. fa == both_ends$)
+  ext_on = (fa == entrance_end$ .or. fa == both_ends$)
+  f1_ent = 12 * abs(lord%value(fintx$) * lord%value(hgapx$))
+  f1_ext = 12 * abs(lord%value(fint$) * lord%value(hgap$))
+endif
+
+if (.not. ent_on) f1_ent = 0
+if (.not. ext_on) f1_ext = 0
+if (f1_ent > 0 .and. neighbor_is_bend(ix_first, -1)) f1_ent = 0
+if (f1_ext > 0 .and. neighbor_is_bend(ix_last,  +1)) f1_ext = 0
+
+! The inner halves of the ramps must fit inside the bend.
+
+if ((f1_ent + f1_ext) / 2 > lord%value(l$)) then
+  g_mag = 2 * lord%value(l$) / (f1_ent + f1_ext)
+  f1_ent = f1_ent * g_mag
+  f1_ext = f1_ext * g_mag
+endif
+
+!-------------------------------
+contains
+
+! Is the nearest element with non-zero length next to branch%ele(ix) in the given direction a bend?
+
+function neighbor_is_bend (ix, dir) result (is_bend)
+
+type (ele_struct), pointer :: ele2
+integer ix, dir, j, n
+logical is_bend
+
+is_bend = .false.
+j = ix
+do n = 1, branch%n_ele_track
+  j = j + dir
+  if (j < 1 .or. j > branch%n_ele_track) then
+    if (branch%param%geometry /= closed$) return
+    if (j < 1) j = branch%n_ele_track
+    if (j > branch%n_ele_track) j = 1
+  endif
+  ele2 => branch%ele(j)
+  if (ele2%value(l$) == 0) cycle
+  is_bend = (ele2%key == sbend$ .or. ele2%key == rbend$)
+  return
+enddo
+
+end function neighbor_is_bend
+
+end subroutine sr3d_bend_fringe_info
+
+!-------------------------------------------------------------------------
+!-------------------------------------------------------------------------
+!-------------------------------------------------------------------------
+!+
 ! Subroutine sr3d_emit_photon (ele_here, orb_here, gx, gy, emit_a, emit_b, sig_pz, photon_direction, 
 !        e_init_min, e_init_max, vert_angle_min, vert_angle_max, vert_angle_symmetric, photon, n_photon_eff)
 !

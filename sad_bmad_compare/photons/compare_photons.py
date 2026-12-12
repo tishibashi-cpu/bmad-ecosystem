@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Compare synrad3d-generated photons with SAD PhotonList, per group of source elements.
 
-usage: compare_photons.py synrad3d.dat rad_int.txt sad_photons_by_ele.dat sad_photons.dat PREFIX[,PREFIX...]
+usage: compare_photons.py synrad3d.dat rad_int.txt sad_photons_by_ele.dat sad_photons.dat PREFIX[,PREFIX...] [MARGIN[:PREFIX,...]]
 
   synrad3d.dat            synrad3d dat_file (photon_number_factor gives the photons per beam particle)
   rad_int.txt             output of fortran/rad_int_dump (element names and exit s, to find the source element)
   sad_photons_by_ele.dat  from sad/photons/photon_dump.sad (its header gives np0)
   sad_photons.dat         raw PhotonList from photon_dump.sad
   PREFIX,...              element name prefixes that define the groups; other elements go to "other"
+  MARGIN[:PREFIX,...]     optional, in m. A synrad3d photon from an "other" element within MARGIN of a grouped
+                          element goes to that group (only to the groups listed after ":", if given). Use about half the largest bend F1 when synrad3d is run with
+                          sr3d_params%bend_fringe_radiation: the outer half of each edge ramp then radiates outside
+                          the bend, while SAD keeps all fringe radiation inside the bend
 
 Printed per group: photons and energy per beam particle per pass, mean photon energy, fraction above
 1/5/10 keV, and the vertical angle: median, and median |y' - median| for photons above 1 keV.
@@ -19,6 +23,11 @@ import sys, bisect, collections, re
 import numpy as np
 
 dat, radint, sad_ele, sad_raw, prefixes = sys.argv[1:6]
+margin, mgroups = 0., None
+if len(sys.argv) > 6:
+    m = sys.argv[6].split(':')
+    margin = float(m[0])
+    if len(m) > 1: mgroups = [p.upper() for p in m[1].split(',') if p]
 prefixes = [p.upper() for p in prefixes.split(',') if p]
 
 def grp(name):
@@ -38,7 +47,14 @@ for l in open(dat):
     if l.startswith('# photon_number_factor'): fac = float(l.split('=')[1])
     if l.startswith('#') or not l.strip(): continue
     x = l.split()
-    A[grp(names[bisect.bisect_left(s_end, float(x[7]))])].append((float(x[2]), float(x[6])))
+    s0 = float(x[7])
+    g = grp(names[bisect.bisect_left(s_end, s0)])
+    if g == 'other' and margin > 0:
+        for d in (margin, -margin):
+            i = min(bisect.bisect_left(s_end, s0 + d), len(names) - 1)
+            gi = grp(names[i])
+            if gi != 'other' and (mgroups is None or gi in mgroups): g = gi; break
+    A[g].append((float(x[2]), float(x[6])))
 
 idx = {}; npart = None
 for l in open(sad_ele):

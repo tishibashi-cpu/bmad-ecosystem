@@ -574,6 +574,7 @@ parameters for \srthree. Example:
     sr3d_params%allow_reflections        = T    ! For testing purposes.
     sr3d_params%allow_absorption         = T    ! For testing purposes.
     sr3d_params%max_reflections  = 10000        ! For avoiding endless loop problems.
+    sr3d_params%bend_fringe_radiation = F       ! Radiation from bend fringe field ramps.
     plot_param%n_pt              = 1000         ! Num points used for plot curves.
     plot_param%window_width      =  800         ! Plot window width in pixels.
     plot_param%window_height     =  400         ! Plot window height in pixels.
@@ -767,6 +768,19 @@ Default is True.
 These parameters determine the maximum distance a photon is tracked in a given ``step'' see
 \sref{s:track} for more details. Defaults are 3 meters for \vn{sr3d_params%ds_track_step_max}
 and 0.1 meter for \vn{sr3d_params%dr_track_step_max}.
+
+  \item[\vn{sr3d_params\%bend_fringe_radiation}] \Newline
+If set True, photons are also emitted from the fringe fields at the ends of bends. For photon
+emission only, the bend field at each end is taken to rise linearly over a length $F_1$ centered on the
+edge: zero at $F_1/2$ outside the edge and full at $F_1/2$ inside, with $F_1 = 12 \, \vn{fint} \, \vn{hgap}$
+(\vn{fintx} and \vn{hgapx} at the exit end), as in SAD's \vn{F1} parameter. Inside the bend the dipole part of
+the bending strength is scaled by the ramp; outside, the photons come from the ramp field of the bend
+alone. The number of photons is unchanged, while $\int g^2 ds$, to which the radiated energy is
+proportional, is lower than with a hard edge by $g^2 F_1 / 6$ at each end ($g$ is the bend strength).
+The photon direction is corrected for the bend angle accumulated along the ramp. No ramp is applied
+at an end where \vn{fint} * \vn{hgap} is zero, where \vn{fringe_at} excludes the end, for \vn{fringe_type}
+= None, or where the nearest element with non-zero length on the other side of the edge is also a bend.
+The tracking and the radiation integrals are not changed. Default is \vn{False}.
 
   \item[\vn{sr3d_params\%max_reflections}] \Newline
 This parameter sets the maximum number of reflections that a photon can have. If a photon is

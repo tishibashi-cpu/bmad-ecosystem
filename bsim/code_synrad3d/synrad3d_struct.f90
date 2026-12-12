@@ -66,6 +66,7 @@ type sr3d_params_struct
   integer :: chamber_end_geometry = -1  ! Will be set to: open$ or closed$
   integer :: ix_generated_warn = -1            ! For debug use
   integer :: max_reflections = 10000
+  logical :: bend_fringe_radiation = .false.   ! Emit from a linear field ramp (length 12*fint*hgap) at bend edges.
 end type
 
 type (sr3d_params_struct), save :: sr3d_params
