@@ -1,0 +1,27 @@
+! Track np0 particles on the closed orbit with radiation and photon recording, from the first
+! element with S > sFrom to the first element with S > sTo (sFrom > sTo wraps through the
+! ring start), and write the SAD PhotonList.
+! The calling script defines np0, sFrom, sTo before this file (see README).
+FFS["CELL"];
+FFS["CALC"];
+nm=LINE["NAME","*"];
+i1=Select[Range[Length[nm]],LINE["S",#]>sFrom&][[1]];
+i2=Select[Range[Length[nm]],LINE["S",#]>sTo&][[1]];
+co=Twiss[#,i1]&/@{"DX","DPX","DY","DPY"};
+beam={i1,{Table[co[[1]],{np0}],Table[co[[2]],{np0}],Table[co[[3]],{np0}],Table[co[[4]],{np0}],Table[0.,{np0}],Table[0.,{np0}],Table[1.,{np0}]}};
+FFS["RAD FLUC PHOTONS"];
+res=TrackParticles[beam,i2];
+pl=PhotonList;
+Print["NPHOTONS ",Length[pl]," from ",i1," to ",i2];
+cnt=Table[0,{Length[nm]}]; esum=Table[0,{Length[nm]}];
+Scan[(cnt[[#[[12]]]]+=1; esum[[#[[12]]]]+=#[[1]])&, pl];
+f=OpenWrite["sad_photons_by_ele.dat"];
+WriteString[f,"# np ",np0," ; idx name s_entrance n_photons sum_energy_eV\n"];
+Do[If[cnt[[i]]>0, WriteString[f,i," ",nm[[i]]," ",ToString[LINE["S",i],CForm]," ",cnt[[i]]," ",ToString[esum[[i]],CForm],"\n"]],{i,Length[nm]}];
+Close[f];
+g=OpenWrite["sad_photons.dat"];
+WriteString[g,"# en gx gy gz nx ny nz xi1 xi2 xi3 np nele\n"];
+Scan[WriteString[g,StringJoin@@((ToString[#,CForm]//" ")&/@#),"\n"]&, pl];
+Close[g];
+end;
+STOP;

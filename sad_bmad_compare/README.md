@@ -41,6 +41,9 @@ SAD_GS=/path/to/SAD/bin/gs sad_bmad_compare/run_compare.sh bmad-doc/lattices/sad
 | `tao_dump.sh`, `tao_mat_dump.sh` | Tao から全桁で書き出す |
 | `compare_twiss.py`, `compare_mat.py` | 比較 |
 | `fodo/fodo.sad`, `fodo/fodo.bmad` | どちらかを作り直したあとの確認用の FODO |
+| `fortran/rad_int_dump.f90` | Bmad の要素ごとの放射積分 i0, i2 を書き出す |
+| `photons/photon_dump.sad` | SAD の `PhotonList` を書き出す |
+| `photons/compare_photons.py` | synrad3d の光子と SAD の `PhotonList` を要素のまとまりごとに比べる |
 
 ## 確認用の FODO
 
@@ -107,3 +110,78 @@ H_c = −√(P²−π²) + P − π²/(2P) (厳密と近軸の運動項の差、
 | β_y ビートの最大 | — | 1.4% | 0.023% |
 
 修正後の要素ごとの行列の差は最大 3e-7 (アークの六極) で、チューンへの寄与は 4e-7。
+
+## 放射光の比較 (synrad3d と SAD の PhotonList)
+
+変換した格子で synrad3d が出す光子 (数、エネルギー、鉛直の角度) を、SAD が同じ格子で出す光子と比べる。
+synrad3d の壁は試験用の大きな箱を使う (実際のチェンバー形状はこの fork に置かない)。
+
+1. Bmad の要素ごとの放射積分
+
+   ```bash
+   R=$ACC_ROOT_DIR/production
+   gfortran -O2 -cpp -fdollar-ok -ffree-line-length-none -I$R/modules sad_bmad_compare/fortran/rad_int_dump.f90 \
+     -o rad_int_dump -L$R/lib -Wl,-rpath,$R/lib -lbmad -lsim_utils -lforest
+   ./rad_int_dump sler_1689.bmad rad_int.txt
+   ```
+
+   i0 の和に 5α/(2√3) を掛けると1粒子1周あたりの光子数、i2 から U0 = Cγ E⁴ I2 / (2π) が出る。
+
+2. SAD の光子。格子、`FFS USE=...;`、粒子数と区間、`photons/photon_dump.sad` をつなげて流す。
+   `sFrom > sTo` なら周の始まりをまたぐ。SADScript では `_` が型の記号なので、変数名に `_` を使わない
+
+   ```bash
+   { cat lat.sad; echo "FFS USE=ASC;"; echo "np0=20000; sFrom=3016.3055768437-20; sTo=20;"; \
+     cat sad_bmad_compare/photons/photon_dump.sad; } > photons.sad
+   $SAD_GS photons.sad < /dev/null
+   ```
+
+3. synrad3d。`ix_ele_track_start`, `ix_ele_track_end` で同じ区間を選び、`emit_a = emit_b = sig_pz = 0`、
+   `allow_reflections = F` にする。壁は断面を細かく (0.5 m ごとなど) 置く。断面が粗いと、patch のある区間に
+   偏向磁石が入り、`INITIALIZED PHOTON IS OUTSIDE THE WALL` になる
+
+4. 比べる
+
+   ```bash
+   sad_bmad_compare/photons/compare_photons.py synrad3d.dat rad_int.txt sad_photons_by_ele.dat sad_photons.dat \
+     QC1LP,QC1RP,QC2LP,QC2RP,BLC1LP1,BLC1LP2,BLC1RP,BLCWRP
+   ```
+
+### 直したところ
+
+比較の途中で、3つの不具合を直した (この作業ブランチ)。
+
+| どこ | 症状 | 原因と修正 |
+|---|---|---|
+| Bmad `wall3d_mod.f90` `mark_patch_regions` | 最後の patch しか印が付かない | patch を探すループに `exit` が無く、いつも最後の patch を拾っていた |
+| Bmad `wall3d_mod.f90` `wall3d_d_radius` | `WALL3D RADIUS CALCULATION FAILURE IN PATCH ELEMENT: ESLP4000` で止まる | pitch のある patch の中では、光子の s が patch の [s_start, s] の外に出ることがある。そのときは patch の中央の s で壁の区間を選ぶ |
+| Bmad `photon_init_mod.f90` `bend_photon_vert_angle_init` | 偏向磁石の光子の鉛直角が、理論より 10〜25% 広く、中央値が 0 からずれる | `inv_prob_pt(0)` が初期化されておらず、積分確率が 0.45〜0.55 の光子 (全体の 10%) で、補間が区間の外を評価していた。1 を入れた |
+| SAD `src/photons.f` `tphrec` (SAD の fork) | `PhotonList` の向きが、ビームの角度と放射の開き角の両方で2倍になる | `tforbitgeo` で回した座標系 `gv1` に、角度をもう一度かけていた。回す前の `gv` を使う |
+
+最後の2つは、ρ = 80.5 m の偏向磁石で、光子のエネルギーごとの鉛直角 (|γψ| の中央値) を K 関数から出した理論値と比べて確かめた
+(直したあと、Bmad は理論の ±1%、SAD はガウス分布の近似のため理論の −1〜−9%)。
+Bmad の2つの修正のあとも、回帰試験はもとから落ちる `fixer_test` の 12 件だけが落ちる。
+
+### sler_1689 の衝突点のまわり (|s| < 20 m) の結果
+
+SAD 20000 粒子、synrad3d 48 万光子。1粒子1周あたり。角度は µrad で、1 keV 以上の光子の |y' − 中央値| の中央値。
+
+| まとまり | 光子数 Bmad/SAD | エネルギー Bmad/SAD | 鉛直角の広がり Bmad | SAD |
+|---|---|---|---|---|
+| BLC1RP | 0.996 | 1.043 | 50.0 | 50.2 |
+| BLC1LP1 | 1.000 | 1.052 | 53.0 | 54.4 |
+| BLCWRP | 0.998 | 1.032 | 41.0 | 38.7 |
+| BLC1LP2 | 0.989 | 1.033 | 32.0 | 38.4 |
+| QC1LP | 0.985 | 1.028 | 715 | 713 |
+| QC1RP | 0.996 | 1.029 | 722 | 751 |
+| QC2RP | 0.994 | 0.965 | 344 | 356 |
+| QC2LP | 0.983 | 1.006 | 433 | 433 |
+| 計 | 0.994 (8.586 / 8.639) | 1.039 (4352 / 4190 eV) | | |
+
+- 光子数は 1% ほどで合う。synrad3d のエネルギーの和は Bmad の放射積分 (4339 eV) と統計の範囲で合う
+- 偏向磁石のエネルギーが 3〜5% 多いのは、端の場 (F1) の扱いの違い。SAD は F1 の長さにわたって磁場を直線的に立ち上げて
+  その中でも放射させる。Bmad の放射積分と synrad3d は硬い端として扱うので、∫g² ds を磁石1台あたり g²F1/3 だけ多く数える
+  (BLC1 で F1/(3L) ≈ 5%)。リング全体の U0 では、LER で Bmad 2.080 MeV、SAD 1.855 MeV (+12%。おもに F1 が 0.11 m あるウィグラーの
+  短い偏向磁石)。この差を補正すると Bmad 1.864 MeV で 0.5% の差になる。HER は Bmad 2.501、補正後 2.435、SAD 2.415 MeV
+- QC1 のエネルギーの 3% の差は、放射積分の段階でも見えている (+2〜4%)。原因はまだ調べていない
+- 四極の鉛直角の中央値は、Bmad (局所の座標) と SAD (全体の座標) で 10〜30 µrad 違う。IR の座標系の傾き (patch の pitch) の分と思われる
