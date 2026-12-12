@@ -322,10 +322,14 @@ do j = 1, j_max
                                    info%dg2_x * info%eta_a(1) + info%dg2_y * info%eta_a(3)
     i_sum(5) = i_sum(5) + info%g2 * (info%g_x * info%eta_b(1) + info%g_y * info%eta_b(3)) + &
                                    info%dg2_x * info%eta_b(1) + info%dg2_y * info%eta_b(3)
+    ! The curly H uses deta_ds = d(x')/dpz and not etap = d(px)/dpz: An emitted photon leaves the
+    ! direction x' of the particle unchanged, so the betatron jump is -(eta, deta_ds) * dpz.
+    ! The two differ by the closed orbit px, e.g. inside a wiggler made of bends with zero
+    ! reference angle where the closed orbit swings by many mrad.
     i_sum(6) = i_sum(6) + info%g2 * info%g * (info%a%gamma * info%a%eta**2 + &
-                      2 * info%a%alpha * info%a%eta * info%a%etap + info%a%beta * info%a%etap**2)
+                      2 * info%a%alpha * info%a%eta * info%a%deta_ds + info%a%beta * info%a%deta_ds**2)
     i_sum(7) = i_sum(7) + info%g2 * info%g * (info%b%gamma * info%b%eta**2 + &
-                      2 * info%b%alpha * info%b%eta * info%b%etap + info%b%beta * info%b%etap**2)
+                      2 * info%b%alpha * info%b%eta * info%b%deta_ds + info%b%beta * info%b%deta_ds**2)
     i_sum(8) = i_sum(8) + gamma * info%g
     i_sum(9) = i_sum(9) + info%g2 * info%g * info%b%beta
   enddo
@@ -523,12 +527,14 @@ if (associated(info%cache_ele)) then
   info%a%gamma = a0%gamma * f0 + a1%gamma * f1
   info%a%eta   = a0%eta   * f0 + a1%eta   * f1
   info%a%etap  = a0%etap  * f0 + a1%etap  * f1
+  info%a%deta_ds = a0%deta_ds * f0 + a1%deta_ds * f1
 
   info%b%beta  = b0%beta  * f0 + b1%beta  * f1
   info%b%alpha = b0%alpha * f0 + b1%alpha * f1
   info%b%gamma = b0%gamma * f0 + b1%gamma * f1
   info%b%eta   = b0%eta   * f0 + b1%eta   * f1
   info%b%etap  = b0%etap  * f0 + b1%etap  * f1
+  info%b%deta_ds = b0%deta_ds * f0 + b1%deta_ds * f1
 
   info%eta_a = eta_a0 * f0 + eta_a1 * f1
   info%eta_b = eta_b0 * f0 + eta_b1 * f1
