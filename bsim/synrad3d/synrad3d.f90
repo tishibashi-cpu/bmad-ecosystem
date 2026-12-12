@@ -12,6 +12,7 @@ use synrad3d_output_mod
 use synrad3d_test_mod
 use synrad3d_parse_wall
 use bookkeeper_mod
+use rad_int_common, only: bend_fringe_ramp_info
 
 implicit none
 
@@ -584,7 +585,7 @@ else
 
     f1_fr_ent = 0;  f1_fr_ext = 0;  fr_first = .false.;  fr_last = .false.
     if (sr3d_params%bend_fringe_radiation) then
-      call sr3d_bend_fringe_info (branch, ix_ele, s_fr_ent, s_fr_ext, f1_fr_ent, f1_fr_ext, fr_first, fr_last, g_dip)
+      call bend_fringe_ramp_info (branch, ix_ele, s_fr_ent, s_fr_ext, f1_fr_ent, f1_fr_ext, fr_first, fr_last, g_dip)
       call convert_total_energy_to (ele%value(e_tot$),  branch%param%particle, gamma)
       if (fr_first .and. f1_fr_ent > 0) call emit_fringe_photons (s_fr_ent, f1_fr_ent, .true.)
     endif

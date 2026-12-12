@@ -76,6 +76,7 @@ subroutine radiation_integrals (lat, orbit, mode, ix_cache, ix_branch, rad_int_b
 
 use radiation_mod, except_dummy1 => radiation_integrals
 use transfer_map_mod, except_dummy3 => radiation_integrals
+use rad_int_common, only: rad_int_bend_fringe_ramp, bend_fringe_ramp_info
 
 implicit none
 
@@ -489,6 +490,7 @@ do ir = 1, branch%n_ele_track
   ! Integrate for quads, bends and nonzero kicks
 
   call qromb_rad_int (branch%param, [T, T, T, T, T, T, T, T, T], pt, ri_info, int_tot, rad_int1)
+  if (rad_int_bend_fringe_ramp .and. ele%key == sbend$) call add_bend_fringe_ramp_correction()
 
 enddo
 
@@ -695,6 +697,69 @@ endif
 
 !------------------------------------------------------------------------
 contains
+
+!---------------------------------------------------------------------------------------
+!---------------------------------------------------------------------------------------
+!---------------------------------------------------------------------------------------
+! Correction for a bend (ele) when rad_int_bend_fringe_ramp is True: the field at an edge is a linear
+! ramp of length F1 = 12 * fint * hgap centered on the edge instead of a hard edge (see bend_fringe_ramp_info).
+! An integrand proportional to g^n changes by F1 * (1/(n+1) - 1/2) times its value at the edge:
+!   n = 1 (I0, I1):           no change.
+!   n = 2 (I2, gradient part of I4): -F1/6 = -2 * fint * hgap. For I2 this holds for any field profile
+!                              since fint * hgap = Integral B (B0 - B) ds / (2 B0^2).
+!   n = 3 (I3, I4, I5, I6b):  -F1/4. This depends on the profile (linear ramp assumed).
+! The Twiss and dispersion are taken at the edge.
+
+subroutine add_bend_fringe_ramp_correction ()
+
+type (rad_int1_struct) d
+real(rp) s_ent, s_ext, f1_ent, f1_ext, g_dip(2), f1, d2, d3, ha, hb
+integer ie
+logical first, last
+
+!
+
+call bend_fringe_ramp_info (branch, ir, s_ent, s_ext, f1_ent, f1_ext, first, last, g_dip)
+d = rad_int1_struct()
+
+do ie = 1, 2
+  if (ie == 1) then
+    if (.not. first .or. f1_ent == 0) cycle
+    f1 = f1_ent
+    call propagate_part_way (orbit(ir-1), branch%param, pt, ri_info, 0.0_rp, runt)
+  else
+    if (.not. last .or. f1_ext == 0) cycle
+    f1 = f1_ext
+    call propagate_part_way (orbit(ir-1), branch%param, pt, ri_info, ll, runt)
+  endif
+
+  d2 = -f1 / 6
+  d3 = -f1 / 4
+  ha = ri_info%a%gamma * ri_info%a%eta**2 + 2 * ri_info%a%alpha * ri_info%a%eta * ri_info%a%etap + &
+       ri_info%a%beta * ri_info%a%etap**2
+  hb = ri_info%b%gamma * ri_info%b%eta**2 + 2 * ri_info%b%alpha * ri_info%b%eta * ri_info%b%etap + &
+       ri_info%b%beta * ri_info%b%etap**2
+
+  d%i2  = d%i2  + d2 * ri_info%g2
+  d%i3  = d%i3  + d3 * ri_info%g2 * ri_info%g
+  d%i4a = d%i4a + d3 * ri_info%g2 * (ri_info%g_x * ri_info%eta_a(1) + ri_info%g_y * ri_info%eta_a(3)) + &
+                  d2 * (ri_info%dg2_x * ri_info%eta_a(1) + ri_info%dg2_y * ri_info%eta_a(3))
+  d%i4b = d%i4b + d3 * ri_info%g2 * (ri_info%g_x * ri_info%eta_b(1) + ri_info%g_y * ri_info%eta_b(3)) + &
+                  d2 * (ri_info%dg2_x * ri_info%eta_b(1) + ri_info%dg2_y * ri_info%eta_b(3))
+  d%i5a = d%i5a + d3 * ri_info%g2 * ri_info%g * ha
+  d%i5b = d%i5b + d3 * ri_info%g2 * ri_info%g * hb
+  d%i6b = d%i6b + d3 * ri_info%g2 * ri_info%g * ri_info%b%beta
+enddo
+
+rad_int1%i2  = rad_int1%i2  + d%i2;   int_tot%i2  = int_tot%i2  + d%i2
+rad_int1%i3  = rad_int1%i3  + d%i3;   int_tot%i3  = int_tot%i3  + d%i3
+rad_int1%i4a = rad_int1%i4a + d%i4a;  int_tot%i4a = int_tot%i4a + d%i4a
+rad_int1%i4b = rad_int1%i4b + d%i4b;  int_tot%i4b = int_tot%i4b + d%i4b
+rad_int1%i5a = rad_int1%i5a + d%i5a;  int_tot%i5a = int_tot%i5a + d%i5a
+rad_int1%i5b = rad_int1%i5b + d%i5b;  int_tot%i5b = int_tot%i5b + d%i5b
+rad_int1%i6b = rad_int1%i6b + d%i6b;  int_tot%i6b = int_tot%i6b + d%i6b
+
+end subroutine add_bend_fringe_ramp_correction
 
 subroutine cache_this_point (branch, z_start, z1, z_here, orb_start, orb_here, ele2, mat6, vec0, c_pt, orb_end, ele_end)
 
