@@ -705,6 +705,17 @@ s_particle = position(5) + ds_offset
 n_sec = size(wall3d%section)
 branch => pointer_to_branch(ele)
 
+! A particle inside a patch with pitches can have an s value outside of the patch's [s_min, s_max]
+! range (the patch's entrance and exit planes are not parallel). In that case use the middle of the
+! patch to choose the wall region, which is then the region that contains the patch. This is only
+! used to select the region: The patch region calculation below uses the particle's floor position.
+
+if (ele%key == patch$ .and. is_branch_wall) then
+  s1 = min(ele%s_start, ele%s) - branch%ele(0)%s
+  s2 = max(ele%s_start, ele%s) - branch%ele(0)%s
+  if (s2 > s1 .and. (s_particle < s1 .or. s_particle > s2)) s_particle = (s1 + s2) / 2
+endif
+
 ! The outward normal vector is discontinuous at the wall sections.
 ! If the particle is at a wall section, use the correct interval.
 ! If moving in +s direction then the correct interval is whith %section(ix_w+1)%s = particle position.
@@ -1650,6 +1661,7 @@ do iw = 1, size(branch%wall3d)
       if (branch%ele(j)%key /= patch$) cycle
       ix_patch = j
       patch => branch%ele(j)
+      exit
     enddo
     if (.not. associated(patch)) exit
 
