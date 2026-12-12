@@ -1,0 +1,10 @@
+MOMENTUM = 1e9;
+MARK   M0 =();
+DRIFT  L1 =(L=1);
+QUAD   QF =(L=0.2 K1= 0.3) QD =(L=0.2 K1=-0.3);
+LINE   FODO=(M0 QF L1 QD L1);
+FFS USE=FODO;
+CELL; CALC;
+Print["BX=",Twiss["BX",1]," BY=",Twiss["BY",1]," NX=",Twiss["NX","$$$"]/(2Pi)," NY=",Twiss["NY","$$$"]/(2Pi)];
+end;
+STOP;

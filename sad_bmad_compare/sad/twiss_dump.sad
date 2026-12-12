@@ -1,0 +1,11 @@
+FFS["CELL"];
+FFS["CALC"];
+nm=LINE["NAME","*"];
+cols={"BX","AX","BY","AY","NX","NY","EX","EPX","EY","EPY","DX","DPX","DY","DPY","PEX","PEPX","PEY","PEPY","R1","R2","R3","R4","DZ","DDP"};
+f=OpenWrite["sad_twiss.dat"];
+WriteString[f,"# idx name ",StringJoin@@(#//" "&/@cols),"S\n"];
+Do[WriteString[f,i," ",nm[[i]]," ",StringJoin@@((ToString[Twiss[#,i],CForm]//" ")&/@cols),ToString[LINE["S",i],CForm],"\n"],{i,Length[nm]}];
+Close[f];
+Print["NX=",Twiss["NX","$$$"]/(2Pi)," NY=",Twiss["NY","$$$"]/(2Pi)," LEN=",LINE["S","$$$"]];
+end;
+STOP;

@@ -1,0 +1,9 @@
+FFS["CELL"];
+FFS["CALC"];
+nm=LINE["NAME","*"];
+f=OpenWrite["sad_mat.dat"];
+Do[m=Flatten[TransferMatrix[i,i+1]];
+   WriteString[f,i," ",nm[[i]]," ",LINE["TYPENAME",i]," ",ToString[LINE["S",i],CForm]," ",StringJoin@@((ToString[#,CForm]//" ")&/@m),"\n"],{i,Length[nm]-1}];
+Close[f];
+end;
+STOP;

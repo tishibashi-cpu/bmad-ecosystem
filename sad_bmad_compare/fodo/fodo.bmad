@@ -1,0 +1,8 @@
+parameter[geometry] = closed
+parameter[particle] = electron
+parameter[e_tot] = 1e9
+l1: drift, l = 1
+qf: quadrupole, l = 0.2, k1 = 1.5
+qd: quadrupole, l = 0.2, k1 = -1.5
+fodo: line = (qf, l1, qd, l1)
+use, fodo
