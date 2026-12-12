@@ -105,7 +105,11 @@ do nd = 0, n_div
   if (abs(k1) < 1d-40) then
     call solenoid_track_and_mat (ele, ll, param, orbit, orbit, mat6, make_matrix)
   else
+    ! sol_quad_mat6_calc is paraxial. Sandwich it between half steps of the kinematic
+    ! correction (exact minus paraxial kinetic Hamiltonian) as SAD does in tsolqu.
+    call sad_sol_kinematic_corr (orbit, ks, ll/2, mat6, make_matrix)
     call sol_quad_mat6_calc (ks, k1, tilt1, ll, ele, orbit, mat6, make_matrix)
+    call sad_sol_kinematic_corr (orbit, ks, ll/2, mat6, make_matrix)
   endif
 
   ! multipole kicks
@@ -137,5 +141,83 @@ else
   orbit%s = ele%s_start
 endif
 orbit%location = downstream_end$
+
+!-------------------------------------------------------------------------------
+contains
+
+!+
+! Subroutine sad_sol_kinematic_corr (orbit, ks0, length, mat6, make_matrix)
+!
+! Exact flow of the correction Hamiltonian
+!   H_c = -sqrt(P^2 - pi_x^2 - pi_y^2) + P - (pi_x^2 + pi_y^2) / (2 P)
+! in a uniform solenoid field. Here P = 1 + pz and pi = (px + ks0 y/2, py - ks0 x/2) is the
+! kinetic momentum. H_c is the difference between the exact and the paraxial kinetic terms,
+! so a paraxial sol_quad step sandwiched between two half steps of H_c gives a symplectic,
+! second order approximation of the exact sol_quad map (same scheme as SAD's tsolqu).
+! |pi| is conserved so g = 1/p_z - 1/P is constant and the flow is a rotation of pi by
+! phi = ks0 * g * length.
+!-
+
+subroutine sad_sol_kinematic_corr (orbit, ks0, length, mat6, make_matrix)
+
+type (coord_struct) orbit
+real(rp) ks0, length
+real(rp), optional :: mat6(6,6)
+logical, optional :: make_matrix
+
+real(rp) h, pix, piy, pp, pi2, ff, pzk, g, phi, c, s, aa, bb, pix1, piy1, x1, y1
+real(rp) gw(6), dw(6,6), jin(6,6), jout(6,6), kmat(6,6)
+
+!
+
+h = ks0 / 2
+pp = 1 + orbit%vec(6)
+pix = orbit%vec(2) + h * orbit%vec(3)
+piy = orbit%vec(4) - h * orbit%vec(1)
+pi2 = pix**2 + piy**2
+ff = pp**2 - pi2
+if (ff <= 0) then
+  orbit%state = lost_pz$
+  return
+endif
+pzk = sqrt(ff)
+g = pi2 / (pp * pzk * (pp + pzk))   ! = 1/pzk - 1/pp without cancellation.
+phi = ks0 * g * length
+c = cos(phi)
+s = sin(phi)
+aa = g * length * sinc(phi)           ! = sin(phi)/ks0
+bb = g * length * phi * cosc(phi)     ! = (1 - cos(phi))/ks0
+
+pix1 =  c * pix + s * piy
+piy1 = -s * pix + c * piy
+x1 = orbit%vec(1) + aa * pix + bb * piy
+y1 = orbit%vec(3) - bb * pix + aa * piy
+
+if (logic_option(.false., make_matrix)) then
+  ! w = (x, pi_x, y, pi_y, z, P)
+  call mat_make_unit (jin)
+  jin(2,3) = h;  jin(4,1) = -h
+  gw = [0.0_rp, pix / pzk**3, 0.0_rp, piy / pzk**3, 0.0_rp, -pp / pzk**3 + 1 / pp**2]   ! dg/dw
+  call mat_make_unit (dw)
+  dw(1,:) = dw(1,:) + length * pix1 * gw;  dw(1,2) = dw(1,2) + aa;  dw(1,4) = dw(1,4) + bb
+  dw(2,:) = ks0 * length * piy1 * gw;      dw(2,2) = dw(2,2) + c;   dw(2,4) = dw(2,4) + s
+  dw(3,:) = dw(3,:) + length * piy1 * gw;  dw(3,2) = dw(3,2) - bb;  dw(3,4) = dw(3,4) + aa
+  dw(4,:) = -ks0 * length * pix1 * gw;     dw(4,2) = dw(4,2) - s;   dw(4,4) = dw(4,4) + c
+  dw(5,2) = length * pix * (1 / pp**2 - pp / pzk**3)
+  dw(5,4) = length * piy * (1 / pp**2 - pp / pzk**3)
+  dw(5,6) = length * pi2 * (1 / pzk**3 - 1 / pp**3)
+  call mat_make_unit (jout)
+  jout(2,3) = -h;  jout(4,1) = h
+  kmat = matmul(jout, matmul(dw, jin))
+  mat6 = matmul(kmat, mat6)
+endif
+
+orbit%vec(5) = orbit%vec(5) + length * (1 - pp / pzk + pi2 / (2 * pp**2))
+orbit%vec(1) = x1
+orbit%vec(3) = y1
+orbit%vec(2) = pix1 - h * y1
+orbit%vec(4) = piy1 + h * x1
+
+end subroutine sad_sol_kinematic_corr
 
 end subroutine track_a_sad_mult 
