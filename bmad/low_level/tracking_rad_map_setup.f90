@@ -13,12 +13,15 @@
 !
 ! Output:
 !   rad_map     -- rad_map_struct: Structure holding the matrices.
+!                    If rad_int_bend_fringe_ramp (rad_int_common) is True, a slice of a bend that contains an edge
+!                    of the bend includes the radiation of the field ramp at that edge (see rad1_damp_and_stoc_mats).
 !   err_flag    -- logical: Set True if there is an error. False otherwise.
 !-
 
 subroutine tracking_rad_map_setup (ele, tollerance, ref_edge, rad_map, err_flag)
 
 use rad_6d_mod, dummy => tracking_rad_map_setup
+use rad_int_common, only: rad_int_bend_fringe_ramp
 use f95_lapack, only: dpotrf_f95
 
 implicit none
@@ -52,7 +55,8 @@ if (orb0%vec(2) == orb1%vec(2) .and. orb0%vec(4) == orb1%vec(4) .and. &
 !
 
 call rad1_damp_and_stoc_mats (ele, .true., orb0, orb1, rad_map, &
-                                              tol*branch%param%g2_integral, tol*branch%param%g3_integral, err)
+                                              tol*branch%param%g2_integral, tol*branch%param%g3_integral, err, &
+                                              bend_fringe_ramp = rad_int_bend_fringe_ramp)
 if (err) return
 
 select case (ref_edge)

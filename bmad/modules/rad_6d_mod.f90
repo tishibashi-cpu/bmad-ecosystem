@@ -739,7 +739,8 @@ subroutine add_bend_fringe_ramp (err)
 
 type (rad_int1_struct) ri_pt, ri_sum
 type (coord_struct) orb_dum
-real(rp) s_ent, s_ext, f1_ent, f1_ext, g_dip(2), f1, u, r, sh, wt, mat_dum(6,6)
+type (ele_struct), pointer :: ep
+real(rp) s_ent, s_ext, f1_ent, f1_ext, g_dip(2), f1, u, r, sh, wt, mat_dum(6,6), off
 real(rp) dd(6,6), dv(6), ds(6,6)
 integer ie, k, ih
 logical first, last, entrance, err
@@ -754,9 +755,25 @@ real(rp), parameter :: wg(8) = [ 0.1012285362903763_rp,  0.2223810344533745_rp, 
 !
 
 err = .false.
-if (.not. associated(ele%branch)) return
-if (ele%ix_ele < 1 .or. ele%ix_ele > ele%branch%n_ele_track) return
-call bend_fringe_ramp_info (ele%branch, ele%ix_ele, s_ent, s_ext, f1_ent, f1_ext, first, last, g_dip)
+
+! A slice of a lattice element (as made by radiation_map_setup for tracking) gets the ramp of an edge
+! only if the slice contains that edge of the element.
+
+off = 0
+if (ele%ix_ele == ix_slice_slave$) then
+  if (.not. associated(ele%lord)) return
+  ep => ele%lord
+  off = ele%s_start - ep%s_start
+else
+  if (.not. associated(ele%branch)) return
+  if (ele%ix_ele < 1 .or. ele%ix_ele > ele%branch%n_ele_track) return
+  ep => ele%branch%ele(ele%ix_ele)
+endif
+if (.not. associated(ep%branch)) return
+if (ep%ix_ele < 1 .or. ep%ix_ele > ep%branch%n_ele_track) return
+call bend_fringe_ramp_info (ep%branch, ep%ix_ele, s_ent, s_ext, f1_ent, f1_ext, first, last, g_dip)
+if (abs(off) > bmad_com%significant_length) first = .false.
+if (abs(off + length - ep%value(l$)) > bmad_com%significant_length) last = .false.
 ri_sum = rad_int1_struct()
 
 do ie = 1, 2
