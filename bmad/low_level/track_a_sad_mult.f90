@@ -31,10 +31,11 @@ real(rp) rel_pc, dz4_coef(4,4), mass, e_tot
 real(rp) ks, k1, tilt1, length, z_start, t_start, charge_dir, kx, ky, sol_center(2)
 real(rp) xp_start, yp_start, mat4(4,4), mat1(6,6), f1, f2, ll, r_scale
 real(rp) a_pole(0:n_pole_maxx), b_pole(0:n_pole_maxx), a2_pole(0:n_pole_maxx), b2_pole(0:n_pole_maxx)
-real(rp) :: vec0(6), kmat(6,6)
+real(rp) :: vec0(6), kmat(6,6), dk(2,2), kx0, ky0, kx1, ky1, x_fix(2), det
 
 integer n, nd, n_div, np_max, physical_end, fringe_at, ix_pole_max
 logical, optional :: make_matrix
+logical shift_dipole
 
 character(*), parameter :: r_name = 'track_a_sad_mult'
 
@@ -95,6 +96,31 @@ r_scale = rp8(orbit%time_dir) / n_div
 a2_pole = a_pole;  a2_pole(1) = 0  ! Quad term taken care of by sol_quad_mat6_calc.
 b2_pole = b_pole;  b2_pole(1) = 0
 
+! As in SAD (tsolqu), a dipole component together with the quadrupole is handled exactly in each step:
+! the dipole only moves the point where the quadrupole force vanishes to x_fix (in SAD dx0 = ak0x/ak).
+! The step is tracked in coordinates centered on x_fix (the solenoid field is uniform so moving its
+! axis is only a change of gauge that keeps the kinematic momenta), and the dipole is taken out of the
+! multipole kicks between steps. With a thin dipole kick between steps, a slice with num_steps = 1 has
+! an error of about K0*K1*L/24 in its kick.
+
+shift_dipole = .false.
+x_fix = 0
+if (abs(k1) >= 1d-40 .and. (a_pole(0) /= 0 .or. b_pole(0) /= 0)) then
+  call ab_multipole_kick (a_pole(0), b_pole(0), 0, ele%ref_species, ele%orientation, orbit, kx0, ky0)
+  call ab_multipole_kick (a_pole(1), b_pole(1), 1, ele%ref_species, ele%orientation, orbit, kx1, ky1, dk)
+  det = dk(1,1) * dk(2,2) - dk(1,2) * dk(2,1)
+  if (det /= 0) then
+    x_fix = -[dk(2,2) * kx0 - dk(1,2) * ky0, -dk(2,1) * kx0 + dk(1,1) * ky0] / det
+    ! A weak quadrupole puts x_fix far away and moving the coordinates there loses precision.
+    ! The thin dipole kick is kept then: its error, about K0^2*L/(24*|x_fix|), is small.
+    if (norm2(x_fix) <= 1) then
+      shift_dipole = .true.
+      a2_pole(0) = 0
+      b2_pole(0) = 0
+    endif
+  endif
+endif
+
 do nd = 0, n_div
 
   ll = length / n_div
@@ -107,9 +133,11 @@ do nd = 0, n_div
   else
     ! sol_quad_mat6_calc is paraxial. Sandwich it between half steps of the kinematic
     ! correction (exact minus paraxial kinetic Hamiltonian) as SAD does in tsolqu.
+    if (shift_dipole) call shift_to_fix (-1)
     call sad_sol_kinematic_corr (orbit, ks, ll/2, mat6, make_matrix)
     call sol_quad_mat6_calc (ks, k1, tilt1, ll, ele, orbit, mat6, make_matrix)
     call sad_sol_kinematic_corr (orbit, ks, ll/2, mat6, make_matrix)
+    if (shift_dipole) call shift_to_fix (1)
   endif
 
   ! multipole kicks
@@ -144,6 +172,19 @@ orbit%location = downstream_end$
 
 !-------------------------------------------------------------------------------
 contains
+
+!---------------------------------------------------------------------------------------------
+! Moves the coordinates by +/- x_fix keeping the kinematic momenta px + ks*y/2 and py - ks*x/2.
+! The Jacobian is the unit matrix so mat6 is not changed.
+
+subroutine shift_to_fix (sgn)
+integer sgn
+orbit%vec(1) = orbit%vec(1) + sgn * x_fix(1)
+orbit%vec(3) = orbit%vec(3) + sgn * x_fix(2)
+orbit%vec(2) = orbit%vec(2) - sgn * 0.5_rp * ks * x_fix(2)
+orbit%vec(4) = orbit%vec(4) + sgn * 0.5_rp * ks * x_fix(1)
+end subroutine shift_to_fix
+
 
 !+
 ! Subroutine sad_sol_kinematic_corr (orbit, ks0, length, mat6, make_matrix)
