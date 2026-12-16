@@ -1,5 +1,5 @@
 !+
-! Program qex_dump <lattice.bmad> <regions.txt> <out.txt> [fringe]
+! Program qex_dump <lattice.bmad> <regions.txt> <out.txt> [fringe|steps] [end]
 !
 ! Quantum excitation (stochastic) matrices of regions of a ring, for comparison with SAD
 ! (OneTurnExcitation of Emittance[Region->{a,b}]).
@@ -14,11 +14,12 @@
 ! [5th argument "end"]: the matrices are transported to the end of the ring instead of the start.
 ! The header has the one-turn transfer matrix without damping (# M, row by row).
 ! "fringe":    bend edges as linear field ramps (rad_int_bend_fringe_ramp).
+! "steps":     bend edges as SAD's two-step ramps (rad_int_bend_fringe_sad_steps).
 !-
 program qex_dump
 use bmad
 use rad_6d_mod
-use rad_int_common, only: rad_int_bend_fringe_ramp
+use rad_int_common, only: rad_int_bend_fringe_ramp, rad_int_bend_fringe_sad_steps
 implicit none
 type (lat_struct), target :: lat
 type (branch_struct), pointer :: branch
@@ -37,7 +38,8 @@ call get_command_argument(2, reg_file)
 call get_command_argument(3, out_file)
 call get_command_argument(4, opt)
 call get_command_argument(5, opt2)
-rad_int_bend_fringe_ramp = (opt == 'fringe')
+rad_int_bend_fringe_ramp = (opt == 'fringe' .or. opt == 'steps')
+rad_int_bend_fringe_sad_steps = (opt == 'steps')
 
 ! Regions
 

@@ -1,14 +1,14 @@
 !+
-! Program rad_int_dump <lattice.bmad> <out.txt> [fringe]
+! Program rad_int_dump <lattice.bmad> <out.txt> [fringe|steps]
 ! Writes, for each tracking element of branch 0, the closed-orbit radiation integrals
 ! i0 (= integral of gamma*g ds) and i2 (= integral of g^2 ds), with the element name and s at its exit.
 ! RF is turned off so the closed orbit is the 4D on-momentum one, as in the SAD comparison.
 ! With the third argument "fringe", the bend edges are linear field ramps of length 12*fint*hgap
-! (rad_int_bend_fringe_ramp). Prints U0, damping partition numbers, energy spread and emittances.
+! (rad_int_bend_fringe_ramp); with "steps", they are SAD's two-step ramps (rad_int_bend_fringe_sad_steps). Prints U0, damping partition numbers, energy spread and emittances.
 !-
 program rad_int_dump
 use bmad
-use rad_int_common, only: rad_int_bend_fringe_ramp
+use rad_int_common, only: rad_int_bend_fringe_ramp, rad_int_bend_fringe_sad_steps
 implicit none
 type (lat_struct), target :: lat
 type (coord_struct), allocatable :: orb(:)
@@ -21,7 +21,8 @@ integer i, status
 call get_command_argument(1, lat_file)
 call get_command_argument(2, out_file)
 call get_command_argument(3, opt)
-rad_int_bend_fringe_ramp = (opt == 'fringe')
+rad_int_bend_fringe_ramp = (opt == 'fringe' .or. opt == 'steps')
+rad_int_bend_fringe_sad_steps = (opt == 'steps')
 call bmad_parser (lat_file, lat)
 do i = 1, lat%n_ele_max
   if (lat%ele(i)%key == rfcavity$) lat%ele(i)%is_on = .false.

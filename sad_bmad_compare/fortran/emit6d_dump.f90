@@ -1,15 +1,16 @@
 !+
-! Program emit6d_dump <lattice.bmad> [fringe] [rf]
+! Program emit6d_dump <lattice.bmad> [fringe|steps] [rf]
 ! Emittances from emit_6d (include_opening_angle = F, to compare with SAD Emittance[]) and,
 ! without RF, from radiation_integrals.
 ! "fringe": the bend edges are linear field ramps of length 12*fint*hgap (rad_int_bend_fringe_ramp).
+! "steps":  the ramps are SAD's two steps (rad_int_bend_fringe_sad_steps) instead of linear.
 ! "rf":     keep the RF on (6D closed orbit with radiation damping). Otherwise the RF is turned off
 !           and the closed orbit is the 4D on-momentum one.
 !-
 program emit6d_dump
 use bmad
 use rad_6d_mod
-use rad_int_common, only: rad_int_bend_fringe_ramp
+use rad_int_common, only: rad_int_bend_fringe_ramp, rad_int_bend_fringe_sad_steps
 implicit none
 type (lat_struct), target :: lat
 type (coord_struct), allocatable :: orb(:)
@@ -25,6 +26,10 @@ rf_on = .false.
 do i = 2, command_argument_count()
   call get_command_argument(i, arg)
   if (arg == 'fringe') rad_int_bend_fringe_ramp = .true.
+  if (arg == 'steps') then
+    rad_int_bend_fringe_ramp = .true.
+    rad_int_bend_fringe_sad_steps = .true.
+  endif
   if (arg == 'rf') rf_on = .true.
 enddo
 call bmad_parser (lat_file, lat)
@@ -35,7 +40,7 @@ if (.not. rf_on) then
   call lattice_bookkeeper (lat)
 endif
 
-print '(a, 2l2)', 'bend fringe ramps, RF on:', rad_int_bend_fringe_ramp, rf_on
+print '(a, 3l2)', 'bend fringe ramps, SAD steps, RF on:', rad_int_bend_fringe_ramp, rad_int_bend_fringe_sad_steps, rf_on
 call emit_6d (lat%ele(0), .false., mode, sigma_mat, rad_int_by_ele = ri)
 print '(a)', 'emit_6d (no opening angle):'
 print '(a, f12.6)',   '  U0 [MeV]:          ', mode%e_loss * 1e-6

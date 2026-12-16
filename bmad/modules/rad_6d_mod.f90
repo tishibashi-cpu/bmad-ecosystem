@@ -10,7 +10,7 @@
 module rad_6d_mod
 
 use bmad_routine_interface
-use rad_int_common, only: rad_int_bend_fringe_ramp, bend_fringe_ramp_info
+use rad_int_common, only: rad_int_bend_fringe_ramp, bend_fringe_ramp_info, bend_fringe_ramp_point
 
 implicit none
 
@@ -740,17 +740,10 @@ subroutine add_bend_fringe_ramp (err)
 type (rad_int1_struct) ri_pt, ri_sum
 type (coord_struct) orb_dum
 type (ele_struct), pointer :: ep
-real(rp) s_ent, s_ext, f1_ent, f1_ext, g_dip(2), f1, u, r, sh, wt, mat_dum(6,6), off
+real(rp) s_ent, s_ext, f1_ent, f1_ext, g_dip(2), f1, r, sh, wt, mat_dum(6,6), off
 real(rp) dd(6,6), dv(6), ds(6,6)
 integer ie, k, ih
 logical first, last, entrance, err
-
-real(rp), parameter :: xg(8) = [-0.9602898564975363_rp, -0.7966664774136267_rp, -0.5255324099163290_rp, &
-                                 -0.1834346424956498_rp,  0.1834346424956498_rp,  0.5255324099163290_rp, &
-                                  0.7966664774136267_rp,  0.9602898564975363_rp]
-real(rp), parameter :: wg(8) = [ 0.1012285362903763_rp,  0.2223810344533745_rp,  0.3137066458778873_rp, &
-                                  0.3626837833783620_rp,  0.3626837833783620_rp,  0.3137066458778873_rp, &
-                                  0.2223810344533745_rp,  0.1012285362903763_rp]
 
 !
 
@@ -786,31 +779,12 @@ do ie = 1, 2
     f1 = f1_ext
   endif
 
-  ! ih = 1: ramp (+), ih = 2: inner half with the hard edge (-).
+  ! ih = 1, 2: ramp (+), ih = 3: inner half with the hard edge (-). See bend_fringe_ramp_point.
 
-  do ih = 1, 2
+  do ih = 1, 3
     do k = 1, 8
-      if (ih == 1) then
-        u = f1 * (xg(k) + 1) / 2
-        wt = wg(k) * f1 / 2
-        if (entrance) then
-          r = u / f1
-          sh = u**2 / (2 * f1)
-        else
-          r = 1 - u / f1
-          sh = length - f1 / 2 + (u - u**2 / (2 * f1))
-        endif
-      else
-        u = f1 * (xg(k) + 1) / 4
-        wt = -wg(k) * f1 / 4
-        r = 1
-        if (entrance) then
-          sh = u
-        else
-          sh = length - f1 / 2 + u
-        endif
-      endif
-      sh = min(max(sh, 0.0_rp), length)
+      call bend_fringe_ramp_point (entrance, f1, length, ih, k, r, sh, wt)
+      if (wt == 0) cycle
 
       ri_pt = rad_int1_struct()
       if (present(rad_int1)) then

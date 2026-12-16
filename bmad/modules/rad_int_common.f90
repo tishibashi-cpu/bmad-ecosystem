@@ -43,6 +43,14 @@ type (rad_int_cache_struct), allocatable, target, save :: rad_int_cache_common(:
 
 logical, save :: rad_int_bend_fringe_ramp = .false.
 
+! If True (and rad_int_bend_fringe_ramp is True), the ramp is replaced by SAD's model for it: two steps
+! of length F1/2 with the field 1/2 - 1/sqrt(12) and 1/2 + 1/sqrt(12) times the full field (rbl and rbh
+! in SAD's tbend.f). The integrals of g, g^2 and g^3 over the ramp are the same as for the linear ramp,
+! but I5 differs where the dispersion changes quickly (a few percent in a short wiggler pole).
+! For comparison with SAD only. See bend_fringe_ramp_point.
+
+logical, save :: rad_int_bend_fringe_sad_steps = .false.
+
 !
 
 type rad_int_info_struct
@@ -200,6 +208,103 @@ enddo
 end function neighbor_is_bend
 
 end subroutine bend_fringe_ramp_info
+
+!-------------------------------------------------------------------------
+!-------------------------------------------------------------------------
+!-------------------------------------------------------------------------
+!+
+! Subroutine bend_fringe_ramp_point (entrance, f1, length, ih, k, r, sh, wt)
+!
+! Integration point for the radiation from a bend edge modeled as a ramp (see bend_fringe_ramp_info).
+! The correction to the hard edge result is the integral over the ramp minus the integral over the
+! inner half of the ramp with the hard edge. Each part is integrated with 8-point Gauss quadrature.
+!
+! At a point in the ramp the field is the hard edge g times r. The other quantities (Twiss, dispersion)
+! are taken from the hard edge point inside the bend that has accumulated the same bending angle:
+! sh = Integral of r from the start of the ramp (entrance) or length - f1/2 + the same (exit).
+!
+! The ramp is linear unless rad_int_bend_fringe_sad_steps is True (two steps as in SAD).
+! For the linear ramp, ih = 1 is the whole ramp and ih = 2 is not used (wt = 0). For the steps, ih = 1
+! and 2 are the outer and inner halves of the ramp. ih = 3 is the inner half with the hard edge (wt < 0).
+!
+! Input:
+!   entrance  -- logical: True for the upstream edge.
+!   f1        -- real(rp): Ramp length.
+!   length    -- real(rp): Length of the bend (or of the part of it being integrated).
+!   ih        -- integer: 1, 2 or 3 (see above).
+!   k         -- integer: Gauss point index, 1 to 8.
+!
+! Output:
+!   r         -- real(rp): Field scale factor.
+!   sh        -- real(rp): Position inside the bend, from its start, where the other quantities are taken.
+!   wt        -- real(rp): Integration weight (length).
+!-
+
+subroutine bend_fringe_ramp_point (entrance, f1, length, ih, k, r, sh, wt)
+
+implicit none
+
+real(rp) f1, length, r, sh, wt, u, ra, rb, ha
+integer ih, k
+logical entrance
+
+real(rp), parameter :: xg(8) = [-0.9602898564975363_rp, -0.7966664774136267_rp, -0.5255324099163290_rp, &
+                                 -0.1834346424956498_rp,  0.1834346424956498_rp,  0.5255324099163290_rp, &
+                                  0.7966664774136267_rp,  0.9602898564975363_rp]
+real(rp), parameter :: wg(8) = [ 0.1012285362903763_rp,  0.2223810344533745_rp,  0.3137066458778873_rp, &
+                                  0.3626837833783620_rp,  0.3626837833783620_rp,  0.3137066458778873_rp, &
+                                  0.2223810344533745_rp,  0.1012285362903763_rp]
+real(rp), parameter :: rbh = 0.5_rp + 1 / sqrt(12.0_rp), rbl = 1 / (6 * rbh)
+
+!
+
+r = 0; sh = 0; wt = 0
+
+if (ih == 3) then
+  u = f1 * (xg(k) + 1) / 4
+  wt = -wg(k) * f1 / 4
+  r = 1
+  if (entrance) then
+    sh = u
+  else
+    sh = length - f1 / 2 + u
+  endif
+
+elseif (.not. rad_int_bend_fringe_sad_steps) then
+  if (ih /= 1) return
+  u = f1 * (xg(k) + 1) / 2
+  wt = wg(k) * f1 / 2
+  if (entrance) then
+    r = u / f1
+    sh = u**2 / (2 * f1)
+  else
+    r = 1 - u / f1
+    sh = length - f1 / 2 + (u - u**2 / (2 * f1))
+  endif
+
+else
+  ! Steps in the order the beam sees them: ra over the first half of the ramp, rb over the second.
+  if (entrance) then
+    ra = rbl; rb = rbh
+  else
+    ra = rbh; rb = rbl
+  endif
+  ha = f1 / 2
+  u = ha * (xg(k) + 1) / 2
+  wt = wg(k) * ha / 2
+  if (ih == 1) then
+    r = ra
+    sh = ra * u
+  else
+    r = rb
+    sh = ra * ha + rb * u
+  endif
+  if (.not. entrance) sh = length - f1 / 2 + sh
+endif
+
+sh = min(max(sh, 0.0_rp), length)
+
+end subroutine bend_fringe_ramp_point
 
 !---------------------------------------------------------------------
 !---------------------------------------------------------------------
