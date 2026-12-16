@@ -1,0 +1,19 @@
+! Toy ring (40 FODO cells, 80 bends) to test the radiation of bend edges in SAD Emittance[].
+! Change E1/E2 (edge angles as ratio to ANGLE) and F1/FB1/FB2 (fringe ramps), then
+!   gs bend_edge_test.sad < /dev/null | grep RES
+! The same ring converted with sad_to_bmad.py can be run with fortran/emit6d_dump.f90.
+MOMENTUM = 4e9;
+MARK   M0 =();
+DRIFT  L1 =(L=1.2);
+BEND   B =(L=2 ANGLE=0.0785398163 E1=0.5 E2=0.5 F1=0 FRINGE=1);
+QUAD   QF =(L=0.4 K1= 0.36) QD =(L=0.4 K1=-0.36);
+CAVI   C1 =(L=0 VOLT=5e6 HARM=1000);
+LINE   CELL1=(QF L1 B L1 QD L1 B L1);
+LINE   RING=(M0 C1 40*CELL1);
+FFS USE=RING;
+CELL; CALC;
+emi=Emittance[]; e=Emittances/.emi; dr=DampingRate/.emi;
+Print["RES J ",4*dr/(Plus@@dr)];
+Print["RES EX ",e[[1]]," U0 ",EnergyLossU0/.emi];
+end;
+STOP;
