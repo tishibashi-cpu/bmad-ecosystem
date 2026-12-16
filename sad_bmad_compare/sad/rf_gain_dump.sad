@@ -1,0 +1,12 @@
+! Commands to append after a lattice definition (as in twiss_dump.sad).
+! z, delta and energy gain at every RF cavity on the closed orbit with radiation
+! (RADCOD and CALC6D are needed for Twiss["DDP"] to hold the 6D closed orbit).
+! Compare with fortran/rf_gain_dump.f90. The gain is the change of DDP across the cavity
+! times MOMENTUM (it includes the small loss in the cavity, if any).
+FFS USE=ASC;
+CELL; RAD; RADCOD; CALC6D; CALC;
+cv=Select[Range[LINE["LENGTH"]],(LINE["TYPENAME",#]=="CAVI")&];
+Scan[Function[i,Print["C ",LINE["NAME",i]," ",LINE["S",i]," ",Twiss["DZ",i]," ",Twiss["DDP",i]," ",(Twiss["DDP",i+1]-Twiss["DDP",i])*MOMENTUM]],cv];
+Print["FSHIFT ",FSHIFT," circ ",LINE["S","$$$"]];
+end;
+STOP;

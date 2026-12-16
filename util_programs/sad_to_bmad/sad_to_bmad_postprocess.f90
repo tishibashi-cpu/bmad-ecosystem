@@ -5,7 +5,18 @@
 ! sad_to_bmad.py script. 
 !
 ! Syntax:
-!   sad_to_bmad_postprocess <bmad-lattice-file>
+!   sad_to_bmad_postprocess <bmad-lattice-file> <calc_fshift_for> [geometric]
+!
+! <calc_fshift_for> is "ptc" or "bmad": which code is used to find the path length of the
+! closed orbit (RF off) that the time patches in front of the RF cavities must make up.
+!
+! SAD applies fshift as a time shift proportional to the length of every element, so the
+! z of the closed orbit drifts linearly with s and the RF phase seen by a cavity depends on
+! where the cavity is. To reproduce this, the total time shift is distributed over the
+! patches in proportion to the s distance from the previous patch, and the path length
+! that the orbit gains in between (chicanes, wigglers, ...) is left in z.
+! With the optional third argument "geometric", the old behaviour is kept: each patch puts
+! z back to its value at the start of the lattice, so all cavities see the same z.
 !-
 
 program sad_to_bmad_postprocess
@@ -20,28 +31,34 @@ type (lat_struct), target :: lat
 type (coord_struct), allocatable :: orbit(:)
 type (ele_struct), pointer :: ele
 
-real(rp) f_shift, z_old
-real(rp), allocatable :: t_shift(:)
+real(rp) f_shift, z_old, t_per_s, s_prev
+real(rp), allocatable :: t_shift(:), s_patch(:)
+logical, allocatable :: is_rf(:)
 
 integer nn, i, ios, ix
 
-logical fshift_found
+logical fshift_found, geometric
 
 character(40), allocatable :: name(:)
-character(40) pname, calc_fshift_for
+character(40) pname, calc_fshift_for, opt
 character(100) lat_file
 character(200) line
 
 ! Read in lattice file 
 
-if (command_argument_count() /= 2) then
+if (command_argument_count() /= 2 .and. command_argument_count() /= 3) then
   print *, 'Command line syntax:'
-  print *, '  sad_to_bmad_postprocess <lattice-file-name> <calc_fshift_for>'
+  print *, '  sad_to_bmad_postprocess <lattice-file-name> <calc_fshift_for> [geometric]'
   stop
 endif
 
 call get_command_argument (1, lat_file)
 call get_command_argument (2, calc_fshift_for)
+geometric = .false.
+if (command_argument_count() == 3) then
+  call get_command_argument (3, opt)
+  geometric = (downcase(opt) == 'geometric')
+endif
 call bmad_parser (lat_file, lat)
 
 calc_fshift_for = upcase(calc_fshift_for)
@@ -54,6 +71,7 @@ enddo
 
 allocate (name(nn))
 allocate (t_shift(nn))
+allocate (s_patch(nn))
 
 !-------------
 ! PTC way
@@ -73,6 +91,7 @@ if (calc_fshift_for == 'PTC') then
       if (ele%ptc_fibre%patch%time /= 0) then
         nn = nn + 1
         name(nn) = downcase(ele%name)
+        s_patch(nn) = ele%s
         t_shift(nn) = (ele%ptc_fibre%patch%a_t + ele%ptc_fibre%patch%b_t) / c_light
       endif
 
@@ -100,6 +119,7 @@ else
     if (lat%ele(i-1)%key /= rfcavity$ .and. lat%ele(i+1)%key /= rfcavity$) cycle
     nn = nn + 1
     name(nn) = downcase(ele%name)
+    s_patch(nn) = ele%s
     t_shift(nn) = (z_old - orbit(i)%vec(5)) / c_light
     z_old = orbit(i)%vec(5)
   enddo
@@ -108,6 +128,33 @@ else
   ix = lat%n_ele_track
   t_shift(nn) = t_shift(nn) + (z_old - orbit(ix)%vec(5)) / c_light
 
+endif
+
+!-------------
+! Distribute the total time shift in proportion to s, as SAD's fshift does.
+! The last patch also takes the part from its position to the end of the lattice.
+
+if (.not. geometric .and. nn > 0) then
+  ! Only the time patches made by sad_to_bmad.py (in front of the cavities and after the last one).
+  ! With PTC, other patches (with offsets) can also show up in the list. They are left alone.
+  allocate (is_rf(nn))
+  do i = 1, nn
+    is_rf(i) = (index(name(i), '_patch') /= 0)
+  enddo
+  if (.not. any(is_rf)) then
+    print *, 'ERROR IN SAD_TO_BMAD_POSTPROCESS: NO RF TIME PATCHES FOUND.'
+    call err_exit
+  endif
+  t_per_s = sum(t_shift(1:nn), mask = is_rf) / lat%param%total_length
+  s_prev = 0
+  do i = 1, nn
+    if (.not. is_rf(i)) cycle
+    t_shift(i) = t_per_s * (s_patch(i) - s_prev)
+    s_prev = s_patch(i)
+    ix = i
+  enddo
+  t_shift(ix) = t_shift(ix) + t_per_s * (lat%param%total_length - s_patch(ix))
+  print '(a, es16.8)', 'Time shift distributed in proportion to s. Equivalent fshift: ', -t_per_s * c_light
 endif
 
 !-------------
