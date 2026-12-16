@@ -10,6 +10,7 @@
 module rad_6d_mod
 
 use bmad_routine_interface
+use rad_int_common, only: rad_int_bend_fringe_ramp, bend_fringe_ramp_info
 
 implicit none
 
@@ -40,6 +41,10 @@ contains
 !   include_opening_angle -- logical: If True include the effect of the vertical opening angle of emitted radiation.
 !                             Generally use True unless comparing against other codes.
 !   closed_orbit(0:)      -- coord_struct, optional: Closed orbit. If not present this routine will calculate it.
+!
+! If rad_int_bend_fringe_ramp (rad_int_common) is True, the radiation from the bend edges is computed with
+! the field at each edge being a linear ramp of length F1 = 12 * fint * hgap, as in radiation_integrals.
+! The tracking (closed orbit and transfer matrices) is not changed by this.
 !
 ! Output:
 !   mode            -- normal_modes_struct: Emittance and other info.
@@ -333,10 +338,12 @@ do ie = 1, branch%n_ele_track
 
   if (present(rad_int_branch)) then
     call rad1_damp_and_stoc_mats(branch%ele(ie), include_opening_angle, closed_orb(ie-1), closed_orb(ie), rm1(ie), &
-                                 tol * branch%param%g2_integral, tol * branch%param%g3_integral, err_flag, branch%ele(ie-1), rad_int_branch%ele(ie))
+                                 tol * branch%param%g2_integral, tol * branch%param%g3_integral, err_flag, branch%ele(ie-1), rad_int_branch%ele(ie), &
+                                 bend_fringe_ramp = rad_int_bend_fringe_ramp)
   else
     call rad1_damp_and_stoc_mats(branch%ele(ie), include_opening_angle, closed_orb(ie-1), closed_orb(ie), rm1(ie), &
-                                 tol * branch%param%g2_integral, tol * branch%param%g3_integral, err_flag)
+                                 tol * branch%param%g2_integral, tol * branch%param%g3_integral, err_flag, &
+                                 bend_fringe_ramp = rad_int_bend_fringe_ramp)
   endif
   if (err_flag) goto 9000
 enddo
@@ -381,7 +388,7 @@ end subroutine rad_damp_and_stoc_mats
 !---------------------------------------------------------------------------------
 !---------------------------------------------------------------------------------
 !+
-! Subroutine rad1_damp_and_stoc_mats (ele, include_opening_angle, orb_in, orb_out, rad_map, g2_tol, g3_tol, err_flag, ele0, rad_int1)
+! Subroutine rad1_damp_and_stoc_mats (ele, include_opening_angle, orb_in, orb_out, rad_map, g2_tol, g3_tol, err_flag, ele0, rad_int1, bend_fringe_ramp)
 !
 ! Routine to calculate the damping and stochastic matrices for a given lattice element.
 !
@@ -394,6 +401,9 @@ end subroutine rad_damp_and_stoc_mats
 !   g2_tol                -- real(rp): Tollerance on g^2 per unit length (damping tolerance).
 !   g3_tol                -- real(rp): Tollerance on g^3 per unit length (stocastic tolerance).
 !   ele0                  -- ele_struct, optional: Element before `ele`. Needed if and only if rad_int1 is present
+!   bend_fringe_ramp      -- logical, optional: If True, and ele is a bend in a lattice branch, the field at
+!                             each edge is taken as a linear ramp of length F1 = 12 * fint * hgap centered on the
+!                             edge (see bend_fringe_ramp_info) instead of a hard edge. Default is False.
 !
 ! Output:
 !   rad_map               -- rad_map_struct: Damping and stochastic matrices.
@@ -403,7 +413,7 @@ end subroutine rad_damp_and_stoc_mats
 !   rad_int1              -- rad_int1_struct, optional: Radiation integrals
 !-
 
-subroutine rad1_damp_and_stoc_mats (ele, include_opening_angle, orb_in, orb_out, rad_map, g2_tol, g3_tol, err_flag, ele0, rad_int1)
+subroutine rad1_damp_and_stoc_mats (ele, include_opening_angle, orb_in, orb_out, rad_map, g2_tol, g3_tol, err_flag, ele0, rad_int1, bend_fringe_ramp)
 
 use super_recipes_mod, only: super_polint
 
@@ -437,6 +447,7 @@ integer j, j1, i1, i2, n, j_min_test, ll, n_pts
 integer :: j_max = 10
 
 logical include_opening_angle, err_flag, err, save_orb_mat
+logical, optional :: bend_fringe_ramp
 
 ! No radiation cases
 
@@ -558,6 +569,13 @@ if (present(rad_int1)) then
   call super_polint(qi(1:j1)%h, qi(1:j1)%ri%i3, 0.0_rp, rad_int1%i3, dum)
 endif
 
+! Bend fringe field ramps
+
+if (logic_option(.false., bend_fringe_ramp) .and. (ele%key == sbend$ .or. ele%key == rbend$)) then
+  call add_bend_fringe_ramp (err)
+  if (err) return
+endif
+
 ! Add bend edge if needed
 
 if (ele%key == sbend$ .or. ele%key == rf_bend$) then
@@ -588,7 +606,7 @@ err_flag = .false.
 contains
 
 subroutine calc_rad_at_pt (ele, stash, include_opening_angle, orb0, z_pos, damp_dmat1, damp_vec1, &
-                        stoc_var_mat1, save_orb_mat, orb_save, mat_save, err, rad_int1)
+                        stoc_var_mat1, save_orb_mat, orb_save, mat_save, err, rad_int1, r_scale)
 
 type (ele_struct) ele0, ele, runt
 type (rad_int1_struct), optional :: rad_int1
@@ -597,6 +615,7 @@ type (private_stash_struct) stash
 
 real(rp) z_pos, damp_dmat1(6,6), damp_vec1(6), stoc_var_mat1(6,6), g(3), dg(3,3), g1, g2, g3, dg2_dx, dg2_dy
 real(rp) mb(6,6), mb_inv(6,6), kf, kv, rel_p, v(6), mat_save(6,6), eta_vec(2)
+real(rp), optional :: r_scale
 
 integer i, j
 
@@ -604,6 +623,7 @@ logical include_opening_angle, save_orb_mat, err
 
 ! Note: g from g_bending_strength_from_em_field is g of the particle and not the zero pz particle.
 ! So g will have a factor of (1 + pz) but the equations for the mats was developed for g of the zero pz particle
+! r_scale (default 1) scales the field (g and its derivatives) at the point. Used for the bend fringe ramps.
 
 call create_element_slice (runt, ele, z_pos, 0.0_rp, ele%branch%param, .false., .false., err, pointer_to_next_ele(ele, -1))
 if (err) return
@@ -628,6 +648,10 @@ v = orbz%vec
 rel_p = 1 + v(6)
 g = g * rel_p
 dg = dg * rel_p
+if (present(r_scale)) then
+  g = g * r_scale
+  dg = dg * r_scale
+endif
 
 g1 = norm2(g)
 g2 = g1**2
@@ -684,6 +708,105 @@ if (include_opening_angle) then
 endif
 
 end subroutine calc_rad_at_pt
+
+!---------------------------------------------------------------------------------
+! contains
+
+! Correction for the bend fringe field ramps (same model as add_bend_fringe_ramp_correction in radiation_integrals):
+! Integral over the ramp - Integral over the inner half of the ramp with the hard edge.
+! In the ramp the field is the hard edge field times the ramp factor r. The orbit, transfer matrix and
+! dispersion at a point in the ramp are taken from the hard edge point inside the bend that has accumulated
+! the same bending angle: at u**2/(2*F1) from the edge for the entrance ramp, u being the distance from the
+! start of the ramp. The part of the ramp outside the bend is thus mapped to the edge itself.
+! Integrals are done with 8 point Gauss-Legendre quadrature.
+
+subroutine add_bend_fringe_ramp (err)
+
+type (rad_int1_struct) ri_pt, ri_sum
+type (coord_struct) orb_dum
+real(rp) s_ent, s_ext, f1_ent, f1_ext, g_dip(2), f1, u, r, sh, wt, mat_dum(6,6)
+real(rp) dd(6,6), dv(6), ds(6,6)
+integer ie, k, ih
+logical first, last, entrance, err
+
+real(rp), parameter :: xg(8) = [-0.9602898564975363_rp, -0.7966664774136267_rp, -0.5255324099163290_rp, &
+                                 -0.1834346424956498_rp,  0.1834346424956498_rp,  0.5255324099163290_rp, &
+                                  0.7966664774136267_rp,  0.9602898564975363_rp]
+real(rp), parameter :: wg(8) = [ 0.1012285362903763_rp,  0.2223810344533745_rp,  0.3137066458778873_rp, &
+                                  0.3626837833783620_rp,  0.3626837833783620_rp,  0.3137066458778873_rp, &
+                                  0.2223810344533745_rp,  0.1012285362903763_rp]
+
+!
+
+err = .false.
+if (.not. associated(ele%branch)) return
+if (ele%ix_ele < 1 .or. ele%ix_ele > ele%branch%n_ele_track) return
+call bend_fringe_ramp_info (ele%branch, ele%ix_ele, s_ent, s_ext, f1_ent, f1_ext, first, last, g_dip)
+ri_sum = rad_int1_struct()
+
+do ie = 1, 2
+  entrance = (ie == 1)
+  if (entrance) then
+    if (.not. first .or. f1_ent == 0) cycle
+    f1 = f1_ent
+  else
+    if (.not. last .or. f1_ext == 0) cycle
+    f1 = f1_ext
+  endif
+
+  ! ih = 1: ramp (+), ih = 2: inner half with the hard edge (-).
+
+  do ih = 1, 2
+    do k = 1, 8
+      if (ih == 1) then
+        u = f1 * (xg(k) + 1) / 2
+        wt = wg(k) * f1 / 2
+        if (entrance) then
+          r = u / f1
+          sh = u**2 / (2 * f1)
+        else
+          r = 1 - u / f1
+          sh = length - f1 / 2 + (u - u**2 / (2 * f1))
+        endif
+      else
+        u = f1 * (xg(k) + 1) / 4
+        wt = -wg(k) * f1 / 4
+        r = 1
+        if (entrance) then
+          sh = u
+        else
+          sh = length - f1 / 2 + u
+        endif
+      endif
+      sh = min(max(sh, 0.0_rp), length)
+
+      ri_pt = rad_int1_struct()
+      if (present(rad_int1)) then
+        call calc_rad_at_pt(ele, stash, include_opening_angle, orb0, sh, dd, dv, ds, .false., orb_dum, mat_dum, err, ri_pt, r_scale = r)
+      else
+        call calc_rad_at_pt(ele, stash, include_opening_angle, orb0, sh, dd, dv, ds, .false., orb_dum, mat_dum, err, r_scale = r)
+      endif
+      if (err) return
+
+      damp_dmat1    = damp_dmat1 + wt * dd
+      damp_vec1     = damp_vec1 + wt * dv
+      stoc_var_mat1 = stoc_var_mat1 + wt * ds
+      ri_sum%i0 = ri_sum%i0 + wt * ri_pt%i0
+      ri_sum%i1 = ri_sum%i1 + wt * ri_pt%i1
+      ri_sum%i2 = ri_sum%i2 + wt * ri_pt%i2
+      ri_sum%i3 = ri_sum%i3 + wt * ri_pt%i3
+    enddo
+  enddo
+enddo
+
+if (present(rad_int1)) then
+  rad_int1%i0 = rad_int1%i0 + ri_sum%i0
+  rad_int1%i1 = rad_int1%i1 + ri_sum%i1
+  rad_int1%i2 = rad_int1%i2 + ri_sum%i2
+  rad_int1%i3 = rad_int1%i3 + ri_sum%i3
+endif
+
+end subroutine add_bend_fringe_ramp
 
 !---------------------------------------------------------------------------------
 ! contains
