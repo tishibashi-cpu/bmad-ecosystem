@@ -1,0 +1,29 @@
+! Commands to append after a lattice definition (as in twiss_dump.sad).
+! Quantum excitation matrices of regions of the ring, for comparison with fortran/qex_dump.f90.
+! Region->{a,n} (from element a to the end of the ring) is additive; a region {a,b} with both ends
+! inside the ring is not, so the excitation of each region is taken as the difference of the
+! cumulative ones (qex_compare in the README).
+! Set USE to the ring's beam line and tg to the region boundaries (s in m, in increasing order).
+FFS USE=ASC;
+EMITDIVB=100;   ! slice the vertical bends finely (default 1 lumps their excitation at the exit)
+RADCOD;         ! closed orbit with the radiation energy loss, as in Bmad's emit_6d
+CELL;
+CALC;
+n=LINE["LENGTH"];
+ss=LINE["S",#]&/@Range[n];
+tg={0,3};
+bi=Union[Map[Function[t,If[t>=ss[[n]]-1e-6,n,Length[Select[ss,(#<t-1e-6)&]]+1]],tg]];
+e0=Emittance[OneTurnInformation->True,Matrix->True];
+fo=OpenWrite["sad_qex.txt"];
+WriteString[fo,"# DR ",StringJoin@@((ToString[#,CForm]//" ")&/@(DampingRate/.e0)),"\n"];
+WriteString[fo,"# EMIT ",StringJoin@@((ToString[#,CForm]//" ")&/@(Emittances/.e0)),"\n"];
+WriteString[fo,"# N ",StringJoin@@((ToString[#,CForm]//" ")&/@Flatten[NormalCoordinates/.e0]),"\n"];
+WriteString[fo,"# M ",StringJoin@@((ToString[#,CForm]//" ")&/@Flatten[(OneTurnTransferMatrix/.e0)]),"\n"];
+Scan[Function[j,Module[{a,r},
+  a=bi[[j]];
+  r=OneTurnExcitation/.Emittance[OneTurnInformation->True,Region->{a,n}];
+  WriteString[fo,ToString[ss[[a]],CForm]," ",LINE["NAME",a]," ",StringJoin@@((ToString[#,CForm]//" ")&/@Flatten[r]),"\n"]]],
+  Range[Length[bi]-1]];
+Close[fo];
+end;
+STOP;
