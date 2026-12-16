@@ -614,7 +614,7 @@ type (coord_struct) orb0, orbz, orb_save  ! Orbit at start, orbit at z.
 type (private_stash_struct) stash
 
 real(rp) z_pos, damp_dmat1(6,6), damp_vec1(6), stoc_var_mat1(6,6), g(3), dg(3,3), g1, g2, g3, dg2_dx, dg2_dy
-real(rp) mb(6,6), mb_inv(6,6), kf, kv, rel_p, v(6), mat_save(6,6), eta_vec(2)
+real(rp) mb(6,6), mb_inv(6,6), kf, kv, rel_p, v(6), mat_save(6,6), eta_vec(2), ks
 real(rp), optional :: r_scale
 
 integer i, j
@@ -624,6 +624,9 @@ logical include_opening_angle, save_orb_mat, err
 ! Note: g from g_bending_strength_from_em_field is g of the particle and not the zero pz particle.
 ! So g will have a factor of (1 + pz) but the equations for the mats was developed for g of the zero pz particle
 ! r_scale (default 1) scales the field (g and its derivatives) at the point. Used for the bend fringe ramps.
+! In a solenoid field the photon is emitted along the kinetic momentum, (px + ks*y/2, py - ks*x/2), and not along
+! the canonical one. So v(2) and v(4) below are the kinetic momenta, and the damping matrix has the extra
+! derivatives of them with respect to x and y.
 
 call create_element_slice (runt, ele, z_pos, 0.0_rp, ele%branch%param, .false., .false., err, pointer_to_next_ele(ele, -1))
 if (err) return
@@ -646,6 +649,14 @@ mb = mat_symp_conj(runt%mat6)   ! matrix from z_pos back to 0
 call g_bending_strength_from_em_field (ele, ele%branch%param, z_pos, orbz, .true., g, dg)
 v = orbz%vec
 rel_p = 1 + v(6)
+select case (ele%key)
+case (solenoid$, sol_quad$, sad_mult$)
+  ks = rel_tracking_charge_to_mass(orbz, ele%branch%param%particle) * ele%value(ks$)
+case default
+  ks = 0
+end select
+v(2) = v(2) + 0.5_rp * ks * v(3)
+v(4) = v(4) - 0.5_rp * ks * v(1)
 g = g * rel_p
 dg = dg * rel_p
 if (present(r_scale)) then
@@ -684,6 +695,10 @@ damp_dmat1(:,3) = -kd_coef * (mb(:,2)*dg2_dy*v(2)*rel_p + mb(:,4)*dg2_dy*v(4)*re
 damp_dmat1(:,4) = -kd_coef * (mb(:,4)*g2*rel_p)
 damp_dmat1(:,5) =  0
 damp_dmat1(:,6) = -kd_coef * (mb(:,2)*g2*v(2) + mb(:,4)*g2*v(4) + mb(:,6)*2*g2*rel_p)
+if (ks /= 0) then
+  damp_dmat1(:,1) = damp_dmat1(:,1) + kd_coef * mb(:,4)*g2*rel_p * 0.5_rp * ks
+  damp_dmat1(:,3) = damp_dmat1(:,3) - kd_coef * mb(:,2)*g2*rel_p * 0.5_rp * ks
+endif
 
 ! Damping vec
 
