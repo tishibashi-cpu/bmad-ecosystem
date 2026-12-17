@@ -947,7 +947,9 @@ endif
 
 ! And track to path_len position.
 
-d_track = path_len - s3h_photon1_ptr%now%orb%dt_ref*c_light
+! The lower bound search path_len0 = (path_len0 + 3*old)/4 converges to the old position and
+! roundoff can put it a few ulp below, giving a tiny negative d_track. Such a step is zero.
+d_track = max(0.0_rp, path_len - s3h_photon1_ptr%now%orb%dt_ref*c_light)
 call sr3d_propagate_photon_a_step (s3h_photon1_ptr, s3h_branch_ptr, d_track, .false.)
 
 call sr3d_photon_d_radius (s3h_photon1_ptr%now, s3h_branch_ptr, s3h_no_wall_here_ptr)
