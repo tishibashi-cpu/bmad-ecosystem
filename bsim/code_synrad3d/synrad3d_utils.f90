@@ -144,12 +144,12 @@ n_photon_eff = 1 / ep
 call ran_gauss(r)
 t => ele_here%a
 vec(1:2) = (/ sqrt(t%beta*emit_a) * r(1)                    + t%eta  * sig_pz * r(3), &
-              sqrt(emit_a/t%beta) * (r(2) + t%alpha * r(1)) + t%etap * sig_pz * r(3) /)
+              sqrt(emit_a/t%beta) * (r(2) - t%alpha * r(1)) + t%etap * sig_pz * r(3) /)
 
 call ran_gauss(r)
 t => ele_here%b
 vec(3:4) = (/ sqrt(t%beta*emit_b) * r(1)                    + t%eta  * sig_pz * r(3), &
-              sqrt(emit_b/t%beta) * (r(2) + t%alpha * r(1)) + t%etap * sig_pz * r(3) /)
+              sqrt(emit_b/t%beta) * (r(2) - t%alpha * r(1)) + t%etap * sig_pz * r(3) /)
 
 call make_v_mats (ele_here, v_mat)
 
